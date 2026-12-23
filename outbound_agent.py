@@ -19,6 +19,18 @@ from state_store import load_call_state, save_call_state, save_call_log
 logger = logging.getLogger(__name__)
 
 
+def spoken_result(response):
+    """A function result after which the model must answer the patient in words.
+
+    back_to_back_functions(False) sends the next request with tool_choice
+    "none", so the result is followed by speech and the next function waits
+    for the patient. The platform keeps the setting for the rest of the call,
+    so every result in this agent sets it one way or the other (see
+    _change_step).
+    """
+    return SwaigFunctionResult(response).back_to_back_functions(False)
+
+
 class OutboundConfirmAgent(AgentBase):
     """Outbound agent for appointment confirmations and recall reminders."""
 
@@ -107,7 +119,7 @@ class OutboundConfirmAgent(AgentBase):
         confirm_or_act.add_bullets("Process", [
             "Read the appointment details from the outbound context",
             "Ask: 'Can you confirm you'll be there?'",
-            "If yes, call confirm_outbound",
+            "Call confirm_outbound only once the patient has said they'll be there; until they answer, wait",
             "If they need to reschedule, proceed to handle_reschedule",
             "If they want to cancel, proceed to handle_cancel",
         ])
@@ -124,7 +136,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         handle_cancel.set_step_criteria("Cancel confirmed or reversed")
         handle_cancel.set_functions(["cancel_outbound", "confirm_outbound"])
-        handle_cancel.set_valid_steps(["log_and_end"])
+        handle_cancel.set_valid_steps([])
 
         # collect_resched_prefs (gather) — next_step → search_resched_slots
         ctx.add_step("handle_reschedule") \
@@ -156,7 +168,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         search_resched_slots.set_step_criteria("Slots found")
         search_resched_slots.set_functions(["search_available_slots"])
-        search_resched_slots.set_valid_steps(["present_resched_options", "log_and_end"])
+        search_resched_slots.set_valid_steps([])
 
         present_resched_options = ctx.add_step("present_resched_options")
         present_resched_options.add_section("Task", "Present new time slots")
@@ -177,7 +189,7 @@ class OutboundConfirmAgent(AgentBase):
             "Read the recall details from the outbound context",
             "Ask: 'Would you like to schedule that now?'",
             "If yes, proceed to collect recall preferences",
-            "If no, call decline_recall",
+            "Call decline_recall only once the patient has said they don't want to schedule now",
         ])
         offer_scheduling.set_step_criteria("Patient accepts or declines scheduling")
         offer_scheduling.set_functions(["decline_recall"])
@@ -213,7 +225,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         search_recall_slots.set_step_criteria("Slots found")
         search_recall_slots.set_functions(["search_available_slots"])
-        search_recall_slots.set_valid_steps(["present_recall_options", "log_and_end"])
+        search_recall_slots.set_valid_steps([])
 
         present_recall_options = ctx.add_step("present_recall_options")
         present_recall_options.add_section("Task", "Present recall appointment options")
@@ -237,7 +249,7 @@ class OutboundConfirmAgent(AgentBase):
             "Call unable_to_reach_tool to log the attempt",
         ])
         unable_to_reach_step.set_functions(["unable_to_reach_tool"])
-        unable_to_reach_step.set_valid_steps(["log_and_end"])
+        unable_to_reach_step.set_valid_steps([])
 
         log_and_end = ctx.add_step("log_and_end")
         log_and_end.add_section("Task", "Log the call and end gracefully")
@@ -366,9 +378,17 @@ class OutboundConfirmAgent(AgentBase):
                 return "unknown"
             return raw_data.get("call_id", "unknown")
 
+        # Steps whose task is to call their one function as soon as they're
+        # entered: search for slots, or log the call once its outcome is set.
+        run_on_entry = {"search_resched_slots", "search_recall_slots", "log_and_end"}
+
         def _change_step(result, step):
             logger.info(f"outbound step_change: -> {step}")
             result.swml_change_step(step)
+            # Into a step that runs its function on entry, allow that one call
+            # straight after this result; anywhere else the model answers the
+            # patient first, and the next function waits for them.
+            result.back_to_back_functions(step in run_on_entry)
 
         providers_cache = self._providers_cache
 
@@ -517,6 +537,12 @@ class OutboundConfirmAgent(AgentBase):
                 f"Found {len(top_slots)} opening{'s' if len(top_slots) > 1 else ''}.\n{summary_text}"
             )
             result.update_global_data({"booking_state": {"slot_summaries": summaries}})
+            # Move to the step that offers these slots, so the model doesn't
+            # have to step there itself
+            if call_type == "recall":
+                _change_step(result, "present_recall_options")
+            else:
+                _change_step(result, "present_resched_options")
             return result
 
         # 4. RESCHEDULE OUTBOUND
@@ -551,7 +577,7 @@ class OutboundConfirmAgent(AgentBase):
             slots = state.get("available_slots") or []
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
-                return SwaigFunctionResult("Invalid slot selection.")
+                return spoken_result("Invalid slot selection.")
 
             new_slot = slots[idx]
             new_datetime = new_slot.get("DateTimeStart", "")
@@ -613,7 +639,7 @@ class OutboundConfirmAgent(AgentBase):
             slots = state.get("available_slots") or []
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
-                return SwaigFunctionResult("Invalid slot selection.")
+                return spoken_result("Invalid slot selection.")
 
             selected = slots[idx]
             apt_datetime = selected.get("DateTimeStart", "")
@@ -768,7 +794,7 @@ class OutboundConfirmAgent(AgentBase):
                 summary=summary,
             )
 
-            return SwaigFunctionResult("Call logged. Goodbye!")
+            return spoken_result("Call logged. Goodbye!")
 
 
 # ── Helpers ──────────────────────────────────────────────────────────

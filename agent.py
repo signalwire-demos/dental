@@ -26,6 +26,19 @@ logger = logging.getLogger(__name__)
 config.validate()
 
 
+def spoken_result(response):
+    """A function result after which the model must answer the caller in words.
+
+    Without it the model may call another function straight after a result,
+    and some models chain on with nobody speaking. back_to_back_functions(False)
+    sends the next request with tool_choice "none", so the result is followed
+    by speech and the next function waits for the caller. The platform keeps
+    the setting for the rest of the call, so every result in this agent sets
+    it one way or the other (see _change_step).
+    """
+    return SwaigFunctionResult(response).back_to_back_functions(False)
+
+
 class DentalAgent(AgentBase):
     """Dental Office Voice AI — Appointments, confirmations, and patient onboarding."""
 
@@ -155,7 +168,7 @@ class DentalAgent(AgentBase):
                 "Call create_patient_tool immediately — patient data is in ${patient_answers}",
             ]) \
             .set_functions(["create_patient_tool"]) \
-            .set_valid_steps(["identify_intent"])
+            .set_valid_steps([])
 
         # ── Returning Caller Identity Verification ───────────────────
 
@@ -163,11 +176,11 @@ class DentalAgent(AgentBase):
         verify_identity.add_section("Task", "Verify the caller's identity by confirming their date of birth")
         verify_identity.add_bullets("Process", [
             "Ask: 'For verification, can you please confirm your date of birth?'",
-            "Once they provide it, call verify_identity_tool with the date they gave",
+            "Call verify_identity_tool only with a date of birth the caller has just said; if they haven't said one, ask and wait for their answer",
         ])
         verify_identity.set_step_criteria("Caller's identity verified via DOB check")
         verify_identity.set_functions(["verify_identity_tool"])
-        verify_identity.set_valid_steps(["identify_intent"])
+        verify_identity.set_valid_steps([])
 
         # ── Intent Routing ───────────────────────────────────────────
 
@@ -181,7 +194,7 @@ class DentalAgent(AgentBase):
         ])
         identify_intent.set_step_criteria("Caller's intent identified via route_intent")
         identify_intent.set_functions(["route_intent"])
-        identify_intent.set_valid_steps(["collect_appt_prefs", "lookup_appointments", "lookup_insurance"])
+        identify_intent.set_valid_steps([])
 
         # ── Booking Flow ─────────────────────────────────────────────
 
@@ -225,7 +238,7 @@ class DentalAgent(AgentBase):
         ])
         search_slots.set_step_criteria("Slots found and presented")
         search_slots.set_functions(["search_available_slots"])
-        search_slots.set_valid_steps(["present_options", "error_recovery"])
+        search_slots.set_valid_steps([])
 
         # PRESENT OPTIONS
         present_options = ctx.add_step("present_options")
@@ -239,7 +252,7 @@ class DentalAgent(AgentBase):
         ])
         present_options.set_step_criteria("Caller selects a slot via select_slot or requests new search")
         present_options.set_functions(["select_slot", "search_again"])
-        present_options.set_valid_steps(["confirm_booking", "collect_appt_prefs"])
+        present_options.set_valid_steps([])
 
         # CONFIRM BOOKING
         confirm_booking = ctx.add_step("confirm_booking")
@@ -252,7 +265,7 @@ class DentalAgent(AgentBase):
         ])
         confirm_booking.set_step_criteria("Caller confirms or declines the booking")
         confirm_booking.set_functions(["book_appointment", "decline_booking"])
-        confirm_booking.set_valid_steps(["create_appointment", "present_options"])
+        confirm_booking.set_valid_steps([])
 
         # CREATE APPOINTMENT
         create_appointment = ctx.add_step("create_appointment")
@@ -275,7 +288,7 @@ class DentalAgent(AgentBase):
         ])
         lookup_appointments.set_step_criteria("Appointments retrieved")
         lookup_appointments.set_functions(["get_patient_appointments"])
-        lookup_appointments.set_valid_steps(["select_appointment", "wrap_up"])
+        lookup_appointments.set_valid_steps([])
 
         # SELECT APPOINTMENT
         select_appointment = ctx.add_step("select_appointment")
@@ -288,7 +301,7 @@ class DentalAgent(AgentBase):
         ])
         select_appointment.set_step_criteria("Appointment selected")
         select_appointment.set_functions(["select_appointment_tool"])
-        select_appointment.set_valid_steps(["confirm_appointment", "collect_new_prefs", "confirm_cancel"])
+        select_appointment.set_valid_steps([])
 
         # CONFIRM APPOINTMENT
         confirm_appointment = ctx.add_step("confirm_appointment")
@@ -298,7 +311,7 @@ class DentalAgent(AgentBase):
         ])
         confirm_appointment.set_step_criteria("Appointment confirmed")
         confirm_appointment.set_functions(["confirm_appointment_tool"])
-        confirm_appointment.set_valid_steps(["wrap_up"])
+        confirm_appointment.set_valid_steps([])
 
         # ── Reschedule Flow ──────────────────────────────────────────
 
@@ -332,7 +345,7 @@ class DentalAgent(AgentBase):
         ])
         search_slots_resched.set_step_criteria("New slots found")
         search_slots_resched.set_functions(["search_available_slots"])
-        search_slots_resched.set_valid_steps(["present_resched_options", "error_recovery"])
+        search_slots_resched.set_valid_steps([])
 
         # PRESENT RESCHEDULE OPTIONS
         present_resched_options = ctx.add_step("present_resched_options")
@@ -344,7 +357,7 @@ class DentalAgent(AgentBase):
         ])
         present_resched_options.set_step_criteria("Caller picks a new slot")
         present_resched_options.set_functions(["reschedule_appointment_tool", "search_again"])
-        present_resched_options.set_valid_steps(["wrap_up", "collect_new_prefs"])
+        present_resched_options.set_valid_steps([])
 
         # ── Cancel Flow ──────────────────────────────────────────────
 
@@ -360,7 +373,7 @@ class DentalAgent(AgentBase):
         ])
         confirm_cancel.set_step_criteria("Caller confirms or declines cancellation")
         confirm_cancel.set_functions(["cancel_appointment_tool", "keep_appointment", "get_patient_appointments"])
-        confirm_cancel.set_valid_steps(["wrap_up", "lookup_appointments", "select_appointment"])
+        confirm_cancel.set_valid_steps([])
 
         # ── Insurance Flow ───────────────────────────────────────────
 
@@ -371,7 +384,7 @@ class DentalAgent(AgentBase):
         ])
         lookup_insurance.set_step_criteria("Insurance lookup complete")
         lookup_insurance.set_functions(["lookup_insurance_tool"])
-        lookup_insurance.set_valid_steps(["read_insurance", "collect_insurance"])
+        lookup_insurance.set_valid_steps([])
 
         read_insurance = ctx.add_step("read_insurance")
         read_insurance.add_section("Task", "Read back the patient's insurance information")
@@ -446,7 +459,7 @@ class DentalAgent(AgentBase):
         ])
         verify_insurance_step.set_step_criteria("Insurance saved and verified")
         verify_insurance_step.set_functions(["save_insurance_tool"])
-        verify_insurance_step.set_valid_steps(["save_insurance", "error_recovery"])
+        verify_insurance_step.set_valid_steps([])
 
         save_insurance = ctx.add_step("save_insurance")
         save_insurance.add_section("Task", "Confirm insurance has been saved")
@@ -472,7 +485,7 @@ class DentalAgent(AgentBase):
         ])
         error_recovery.set_step_criteria("Recovery action taken")
         error_recovery.set_functions(["search_again", "restart"])
-        error_recovery.set_valid_steps(["collect_appt_prefs", "collect_new_prefs", "identify_intent"])
+        error_recovery.set_valid_steps([])
 
         wrap_up = ctx.add_step("wrap_up")
         wrap_up.add_section("Task", "End the call gracefully")
@@ -483,7 +496,7 @@ class DentalAgent(AgentBase):
             "Call log_call to record this interaction",
         ])
         wrap_up.set_functions(["log_call", "restart"])
-        wrap_up.set_valid_steps(["identify_intent"])
+        wrap_up.set_valid_steps([])
 
     # ── Per-Call Config (Caller Recognition) ─────────────────────────
 
@@ -600,9 +613,21 @@ class DentalAgent(AgentBase):
                 return "unknown"
             return raw_data.get("call_id", "unknown")
 
+        # Steps whose task is to call their one function as soon as they're
+        # entered, with nothing more to ask the caller.
+        run_on_entry = {
+            "save_patient", "search_slots", "search_slots_resched",
+            "lookup_appointments", "confirm_appointment",
+            "lookup_insurance", "verify_insurance",
+        }
+
         def _change_step(result, step):
             logger.info(f"step_change: -> {step}")
             result.swml_change_step(step)
+            # Into a step that runs its function on entry, allow that one call
+            # straight after this result; anywhere else the model answers the
+            # caller first, and the next function waits for them.
+            result.back_to_back_functions(step in run_on_entry)
 
         def _sync_summary(result, state):
             result.update_global_data({"booking_state": build_ai_summary(state)})
@@ -875,7 +900,7 @@ class DentalAgent(AgentBase):
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
                 available = ", ".join(str(i + 1) for i in range(len(slots)))
-                return SwaigFunctionResult(
+                return spoken_result(
                     f"Invalid selection. Valid options: {available}."
                 )
 
@@ -1096,7 +1121,7 @@ class DentalAgent(AgentBase):
 
             if idx < 0 or idx >= len(upcoming):
                 available = ", ".join(str(i + 1) for i in range(len(upcoming)))
-                return SwaigFunctionResult(f"Invalid selection. Valid: {available}.")
+                return spoken_result(f"Invalid selection. Valid: {available}.")
 
             selected_apt = upcoming[idx]
             state["selected_apt_num"] = selected_apt["AptNum"]
@@ -1133,7 +1158,7 @@ class DentalAgent(AgentBase):
             apt_num = state.get("selected_apt_num")
 
             if not apt_num:
-                return SwaigFunctionResult("No appointment selected.")
+                return spoken_result("No appointment selected.")
 
             confirmed = od.confirm_appointment(apt_num, confirm_val="Confirmed")
 
@@ -1177,11 +1202,11 @@ class DentalAgent(AgentBase):
             summaries = state.get("slot_summaries") or []
 
             if not apt_num:
-                return SwaigFunctionResult("No appointment selected to reschedule.")
+                return spoken_result("No appointment selected to reschedule.")
 
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
-                return SwaigFunctionResult("Invalid slot selection.")
+                return spoken_result("Invalid slot selection.")
 
             new_slot = slots[idx]
             new_datetime = new_slot.get("DateTimeStart", "")
@@ -1227,7 +1252,7 @@ class DentalAgent(AgentBase):
             apt_num = state.get("selected_apt_num")
 
             if not apt_num:
-                return SwaigFunctionResult("No appointment selected to cancel.")
+                return spoken_result("No appointment selected to cancel.")
 
             cancelled = od.cancel_appointment(apt_num)
 
@@ -1356,7 +1381,7 @@ class DentalAgent(AgentBase):
                 summary=summary,
             )
 
-            return SwaigFunctionResult("Call logged.")
+            return spoken_result("Call logged.")
 
         # 16. VERIFY IDENTITY (DOB check for returning callers)
         @self.tool(
@@ -1407,7 +1432,7 @@ class DentalAgent(AgentBase):
                 )
                 _change_step(result, "identify_intent")
             else:
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     "That doesn't match what we have on file. "
                     "Could you try again? What is your date of birth?"
                 )
