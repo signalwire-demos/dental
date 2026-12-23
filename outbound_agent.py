@@ -11,6 +11,7 @@ import json
 from datetime import datetime, timedelta
 from signalwire import AgentBase
 from signalwire.core.function_result import SwaigFunctionResult
+from signalwire.core.semantic_gate import SemanticGate
 
 import config
 import opendental_client as od
@@ -403,6 +404,23 @@ class OutboundConfirmAgent(AgentBase):
                 "Locking that in for you.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # The greeting asks the question and moves to confirm_or_act by
+            # itself, so the model can confirm in the same response, before
+            # the patient has answered. The gate asks a decision model, before
+            # the platform runs the function, whether the patient said yes.
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn say they "
+                "will keep the appointment, either by confirming they'll be "
+                "there or by deciding not to cancel it?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "confirm_outbound was not run: the patient hasn't confirmed "
+                    "the appointment."
+                ).back_to_back_functions(False),
+                true_means="The patient said they'll be there, or that they want to keep it.",
+                false_means="The patient hasn't answered yet, or asked something, or wants to change or cancel it.",
+                id="patient_confirmed",
+            )],
         )
         def confirm_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -435,6 +453,22 @@ class OutboundConfirmAgent(AgentBase):
                 "Removing that appointment from the schedule.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # handle_cancel is entered by the model itself, with no function
+            # result before it, so nothing else stops it cancelling before
+            # the patient answers "are you sure?".
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn agree to "
+                "cancel the appointment when they had just been asked whether "
+                "they're sure they want to cancel it?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "cancel_outbound was not run: the patient hasn't confirmed "
+                    "the cancellation. Ask whether they're sure."
+                ).back_to_back_functions(False),
+                true_means="The patient was just asked whether to cancel and said yes.",
+                false_means="The patient hasn't been asked to confirm, hasn't answered, or said no.",
+                id="patient_confirmed_cancel",
+            )],
         )
         def cancel_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -683,6 +717,21 @@ class OutboundConfirmAgent(AgentBase):
                 "Understood, we'll follow up later.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # The greeting asks the question and moves to offer_scheduling by
+            # itself, so the model can record a refusal before the patient has
+            # answered.
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn decline "
+                "to schedule the recall appointment now?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "decline_recall was not run: the patient hasn't declined "
+                    "scheduling."
+                ).back_to_back_functions(False),
+                true_means="The patient said they don't want to schedule now.",
+                false_means="The patient hasn't answered yet, wants to schedule, or said something else.",
+                id="patient_declined",
+            )],
         )
         def decline_recall(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})

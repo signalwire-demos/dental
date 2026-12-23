@@ -10,6 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from signalwire import AgentBase, AgentServer
 from signalwire.core.function_result import SwaigFunctionResult
+from signalwire.core.semantic_gate import SemanticGate
 
 import config
 import opendental_client as od
@@ -1403,6 +1404,25 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["date_of_birth"],
             },
+            # The greeting moves to verify_identity by itself, and the date
+            # of birth on file is in the prompt, so the model can verify the
+            # caller with that date before they have said anything. The gate
+            # asks a decision model, before the platform runs the function,
+            # whether the caller gave this date themselves.
+            gates=[SemanticGate(
+                "In `conversation`, did the caller's most recent turn give the "
+                "date of birth in `date_of_birth` in `proposed_function`, either "
+                "by saying it, or by agreeing when the receptionist had just "
+                "read back that date as the one the caller said?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "verify_identity_tool was not run: the caller hasn't given "
+                    "that date of birth."
+                ).back_to_back_functions(False),
+                true_means="The caller said this date of birth, or said yes to a read-back of the date they had said.",
+                false_means="The caller hasn't spoken since being asked, or gave a different date, or none.",
+                id="caller_gave_dob",
+            )],
         )
         def verify_identity_tool(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
