@@ -140,7 +140,9 @@ class ConfirmationRunner:
             params += f"&recall_type={url_quote(entry.get('recall_type', 'Prophy'))}"
 
         # Embed basic auth credentials into the URL so SignalWire can
-        # authenticate when fetching SWML from our server.
+        # authenticate when fetching SWML from our server. (The user
+        # defaults to "signalwire", like the SDK, so an org config that sets
+        # only the password still works.)
         if config.SWML_BASIC_AUTH_USER and config.SWML_BASIC_AUTH_PASSWORD:
             user = url_quote(config.SWML_BASIC_AUTH_USER, safe="")
             pwd = url_quote(config.SWML_BASIC_AUTH_PASSWORD, safe="")
@@ -164,9 +166,9 @@ class ConfirmationRunner:
         swml_url = self._build_swml_url(entry)
 
         if config.MOCK_MODE:
+            # The URL carries the SWML password: never log it.
             logger.info(
-                f"[MOCK] Would call {name} at {phone} "
-                f"(type={call_type}, url={swml_url})"
+                f"[MOCK] Would call {name} at {phone} (type={call_type})"
             )
             self._call_results.append({
                 "name": name,
@@ -178,14 +180,18 @@ class ConfirmationRunner:
             })
             return {"status": "mock", "message": f"Mock call to {name} at {phone}"}
 
-        # Format phone for E.164
-        if not phone.startswith("+"):
-            phone = f"+1{phone}"
-
-        # Format caller ID for E.164
-        caller_id = config.OUTBOUND_CALLER_ID
-        if caller_id and not caller_id.startswith("+"):
-            caller_id = f"+1{caller_id}"
+        # E.164. Prefixing "+1" blindly turned an 11-digit number (and
+        # Dokku's +-less caller ID) into a 12-digit one.
+        phone = config.e164(phone)
+        caller_id = config.e164(config.OUTBOUND_CALLER_ID)
+        if not (phone and caller_id and config.SIGNALWIRE_SPACE):
+            logger.error(f"Can't call {name}: phone, caller ID or SignalWire space missing")
+            self._call_results.append({
+                "name": name, "phone": phone, "type": call_type, "status": "error",
+                "error": "phone, caller ID or SignalWire space missing",
+                "timestamp": datetime.now().isoformat(), **entry,
+            })
+            return {"status": "error", "error": "missing configuration"}
 
         try:
             api_url = f"https://{config.SIGNALWIRE_SPACE}/api/calling/calls"
@@ -240,6 +246,14 @@ class ConfirmationRunner:
             return {"status": "error", "error": str(e)}
 
     def run(self):
+        """Execute a confirmation run. is_running is cleared even when the
+        run fails, or the dashboard would show it running forever."""
+        try:
+            return self._run()
+        finally:
+            self.is_running = False
+
+    def _run(self):
         """Execute a confirmation run.
 
         1. Build confirmation queue (upcoming unconfirmed appointments)

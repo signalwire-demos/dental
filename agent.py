@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 config.validate()
 
 
+# Wrong dates of birth allowed before the call ends.
+MAX_DOB_ATTEMPTS = 3
+
+
 def spoken_result(response):
     """A function result after which the model must answer the caller in words.
 
@@ -155,10 +159,13 @@ class DentalAgent(AgentBase):
             .set_gather_info(
                 output_key="patient_answers",
                 completion_action="next_step",
+                # Sent with EVERY question, so context only: a "Say: welcome"
+                # here was spoken again before each one.
                 prompt=(
-                    f"Say: 'Welcome to {config.PRACTICE_NAME}! "
-                    "I'd be happy to help you. Since this is your first time calling, "
-                    "let me get a few details.' Then ask each question."
+                    f"You are registering a new patient for {config.PRACTICE_NAME}. "
+                    "The caller has already been welcomed: don't welcome them again "
+                    "or repeat the introduction. Ask only the current question, then "
+                    "wait for their answer before submitting it."
                 )
             ) \
             .add_gather_question("first_name", "What is your first name?") \
@@ -226,7 +233,8 @@ class DentalAgent(AgentBase):
             .set_gather_info(
                 output_key="appt_prefs_answers",
                 completion_action="next_step",
-                prompt="Let's find a good time for your appointment."
+                prompt=("You are finding a good time for the caller's appointment. "
+                        "Ask only the current question; don't repeat an introduction.")
             ) \
             .add_gather_question(
                 "reason",
@@ -282,7 +290,7 @@ class DentalAgent(AgentBase):
             "Read back the selected slot: day, time, and provider",
             "Ask: 'Shall I go ahead and book that for you?'",
             "If yes, call book_appointment",
-            "If no, go back to present_options",
+            "If they don't want this time, call decline_booking to go back to the options",
         ])
         confirm_booking.set_step_criteria("Caller confirms or declines the booking")
         confirm_booking.set_functions(["book_appointment", "decline_booking"])
@@ -343,7 +351,8 @@ class DentalAgent(AgentBase):
             .set_gather_info(
                 output_key="resched_prefs_answers",
                 completion_action="next_step",
-                prompt="Let's find a new time that works better for you."
+                prompt=("You are finding a new appointment time that works better for the caller. "
+                        "Ask only the current question; don't repeat an introduction.")
             ) \
             .add_gather_question(
                 "new_preferred_date",
@@ -388,12 +397,10 @@ class DentalAgent(AgentBase):
             "Read back the appointment details",
             "Ask: 'Are you sure you'd like to cancel this appointment?'",
             "If yes, call cancel_appointment_tool",
-            "After cancelling, call get_patient_appointments to check for remaining appointments",
-            "If the caller has more appointments, ask if they'd like to cancel another",
-            "If no, say 'No problem, your appointment is still on the books' and proceed to wrap_up",
+            "If they'd rather keep it, call keep_appointment",
         ])
         confirm_cancel.set_step_criteria("Caller confirms or declines cancellation")
-        confirm_cancel.set_functions(["cancel_appointment_tool", "keep_appointment", "get_patient_appointments"])
+        confirm_cancel.set_functions(["cancel_appointment_tool", "keep_appointment"])
         confirm_cancel.set_valid_steps([])
 
         # ── Insurance Flow ───────────────────────────────────────────
@@ -428,8 +435,9 @@ class DentalAgent(AgentBase):
                 output_key="insurance_answers",
                 completion_action="next_step",
                 prompt=(
-                    "Let's get your insurance information on file. "
-                    "I'll need a few details from your insurance card."
+                    "You are putting the caller's insurance on file from the "
+                    "details on their insurance card. Tell them that once, before "
+                    "the first question; after that, ask only the current question."
                 )
             ) \
             .add_gather_question(
@@ -438,14 +446,9 @@ class DentalAgent(AgentBase):
                 prompt="Accept the insurance company name, e.g. Delta Dental, Cigna, Aetna, MetLife, Guardian, etc."
             ) \
             .add_gather_question(
-                "subscriber_name",
-                "Who is the primary policyholder on the plan?",
-                prompt="If the patient says 'me' or 'myself', submit 'self'. Otherwise submit the name of the policyholder."
-            ) \
-            .add_gather_question(
                 "relationship",
-                "What is your relationship to the policyholder?",
-                prompt="Submit exactly one of: Self, Spouse, Child, Other. If subscriber_name is 'self', auto-submit 'Self'."
+                "Is the insurance in your name, or is the policyholder someone else, like a spouse or parent?",
+                prompt="Submit exactly one of: Self, Spouse, Child, Other. Child means the policyholder is the caller's parent."
             ) \
             .add_gather_question(
                 "member_id",
@@ -457,12 +460,6 @@ class DentalAgent(AgentBase):
                 "group_number",
                 "Do you have a group number on your card?",
                 prompt="If they have one, submit it. If they say no or don't know, submit 'none'."
-            ) \
-            .add_gather_question(
-                "subscriber_dob",
-                "What is the policyholder's date of birth?",
-                confirm=True,
-                prompt="Only ask if relationship is NOT 'Self'. If Self, auto-submit the patient's DOB from their profile. Submit in YYYY-MM-DD format."
             ) \
             .add_gather_question(
                 "employer",
@@ -500,7 +497,7 @@ class DentalAgent(AgentBase):
         error_recovery.add_section("Task", "Handle issues and re-route")
         error_recovery.add_bullets("Process", [
             "If no slots were found, offer to try different dates or a different provider",
-            "If an API call failed, apologize and offer to try again or take a message",
+            "If something failed, apologize and offer to try again",
             "Call search_again to go back to preference collection",
             "Or call restart to start the whole flow over",
         ])
@@ -547,7 +544,9 @@ class DentalAgent(AgentBase):
                 "last_name": last_name,
                 "phone": caller_phone,
                 "email": patient.get("Email", ""),
-                "dob": patient.get("Birthdate", ""),
+                # No date of birth: this profile is in the prompt, and the
+                # caller has to prove it. verify_identity_tool reads it
+                # from OpenDental instead.
             }
 
             agent.update_global_data({
@@ -761,7 +760,6 @@ class DentalAgent(AgentBase):
                 "last_name": last_name,
                 "phone": phone or caller_phone,
                 "email": email or "",
-                "dob": dob or "",
             }
 
             call_id = _call_id(raw_data)
@@ -819,14 +817,7 @@ class DentalAgent(AgentBase):
             date_start = start_date.strftime("%Y-%m-%d")
             date_end = (start_date + timedelta(days=7)).strftime("%Y-%m-%d")
 
-            # Determine slot length based on reason
-            reason_lower = reason.lower() if reason else ""
-            if any(w in reason_lower for w in ["cleaning", "checkup", "recall", "exam"]):
-                length_minutes = 60
-            elif any(w in reason_lower for w in ["crown", "extraction", "root canal"]):
-                length_minutes = 90
-            else:
-                length_minutes = 30  # default
+            length_minutes = visit_minutes(reason)
 
             # Resolve provider preference
             prov_num = None
@@ -1008,14 +999,8 @@ class DentalAgent(AgentBase):
             # Determine if new patient
             is_new = global_data.get("is_new_caller", False)
 
-            # Build pattern based on reason
-            reason_lower = reason.lower()
-            if any(w in reason_lower for w in ["cleaning", "checkup", "recall", "exam"]):
-                pattern = "/XXXXXXXXXX/"   # 60 min
-            elif any(w in reason_lower for w in ["crown", "extraction", "root canal"]):
-                pattern = "/XXXXXXXXXXXXXXXX/"  # 90 min
-            else:
-                pattern = "/XXXXXX/"  # 40 min default
+            # Same length the slot search used, so the booking fits the opening
+            pattern = visit_pattern(visit_minutes(reason))
 
             appointment = od.book_appointment(
                 pat_num=pat_num,
@@ -1519,8 +1504,17 @@ class DentalAgent(AgentBase):
             global_data = (raw_data or {}).get("global_data", {})
             profile = global_data.get("patient_profile") or {}
             provided_dob = args.get("date_of_birth", "")
+            call_id = _call_id(raw_data)
+            state = load_call_state(call_id)
 
-            stored_dob = profile.get("dob", "")
+            # From OpenDental, never from the prompt-visible profile.
+            record = od.get_patient(profile.get("PatNum")) if profile.get("PatNum") else None
+            if record is None:
+                # A failed lookup must not count as "no date on file".
+                return spoken_result(
+                    "I'm having trouble pulling up your record right now. "
+                    "Could you tell me your date of birth again in a moment?")
+            stored_dob = (record.get("Birthdate") or "")[:10]
 
             if not stored_dob:
                 result = SwaigFunctionResult("Verified. How can I help you today?")
@@ -1543,6 +1537,19 @@ class DentalAgent(AgentBase):
                 )
                 _change_step(result, "identify_intent")
             else:
+                # Counted in code: the prompt can't be trusted to stop a
+                # caller guessing dates until one matches.
+                state["dob_failures"] = state.get("dob_failures", 0) + 1
+                save_call_state(call_id, state)
+                if state["dob_failures"] >= MAX_DOB_ATTEMPTS:
+                    logger.warning(f"Identity check failed {MAX_DOB_ATTEMPTS} times on call {call_id}")
+                    return (SwaigFunctionResult(
+                                tool_result="Identity not verified. The call is ending.",
+                                tool_prompt="Say nothing more.")
+                            .say("I'm sorry, I wasn't able to verify your identity. "
+                                 f"Please call {config.PRACTICE_NAME} during office hours "
+                                 "and our staff will be glad to help.")
+                            .hangup())
                 result = spoken_result(
                     "That doesn't match what we have on file. "
                     "Could you try again? What is your date of birth?"
@@ -1653,7 +1660,9 @@ class DentalAgent(AgentBase):
             group_number = answers.get("group_number", "")
             if group_number and group_number.lower() in ("none", "no", "n/a"):
                 group_number = ""
-            relationship = answers.get("relationship", "Self")
+            # OpenDental takes only these; don't trust the model's spelling.
+            relationship = {"self": "Self", "spouse": "Spouse", "child": "Child"}.get(
+                str(answers.get("relationship") or "self").strip().lower(), "Other")
             employer = answers.get("employer", "")
             if employer and employer.lower() in ("none", "no", "n/a", "unknown"):
                 employer = ""
@@ -1781,16 +1790,6 @@ class DentalAgent(AgentBase):
 
     # ── Lifecycle ────────────────────────────────────────────────────
 
-    def _render_swml(self, call_id=None, modifications=None):
-        """Override to dump generated SWML to stderr for debugging."""
-        swml = super()._render_swml(call_id, modifications)
-        try:
-            parsed = json.loads(swml) if isinstance(swml, str) else swml
-            print(json.dumps(parsed, indent=2, default=str), file=sys.stderr)
-        except Exception:
-            print(swml, file=sys.stderr)
-        return swml
-
     def on_summary(self, summary=None, raw_data=None):
         """Called when the post-prompt summary is received after the call ends."""
         if summary:
@@ -1814,6 +1813,23 @@ class DentalAgent(AgentBase):
 # ── Helpers ──────────────────────────────────────────────────────────
 
 
+def visit_minutes(reason):
+    """Appointment length for the reason given. The slot search and the
+    booking both use this, so a booking always fits the opening it was offered."""
+    reason_lower = (reason or "").lower()
+    if any(w in reason_lower for w in ["cleaning", "checkup", "recall", "exam"]):
+        return 60
+    if any(w in reason_lower for w in ["crown", "extraction", "root canal"]):
+        return 90
+    return 30
+
+
+def visit_pattern(minutes):
+    """OpenDental time pattern: one character per 5 minutes, slashes included."""
+    chars = max(minutes // 5, 2)
+    return "/" + "X" * (chars - 2) + "/"
+
+
 def _get_hour(dt_string):
     """Extract hour from a datetime string for morning/afternoon filtering."""
     try:
@@ -1830,7 +1846,7 @@ def _get_hour(dt_string):
 
 
 def print_startup_url():
-    """Print the full SWML URL with auth for easy copy/paste."""
+    """Log the SWML URL. The password is masked: logs aren't the place for it."""
     base = config.SWML_PROXY_URL_BASE
     if base:
         base = base.rstrip("/")
@@ -1843,7 +1859,7 @@ def print_startup_url():
 
     if user and password:
         scheme, rest = base.split("://", 1)
-        url = f"{scheme}://{user}:{password}@{rest}/swml"
+        url = f"{scheme}://{user}:****@{rest}/swml"
     else:
         url = f"{base}/swml"
 

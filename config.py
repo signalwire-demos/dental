@@ -8,12 +8,25 @@ load_dotenv()
 # SignalWire
 SIGNALWIRE_PROJECT_ID = os.getenv("SIGNALWIRE_PROJECT_ID", "")
 SIGNALWIRE_TOKEN = os.getenv("SIGNALWIRE_TOKEN", "")
-SIGNALWIRE_SPACE = os.getenv("SIGNALWIRE_SPACE", "")
+# A host (yourspace.signalwire.com). Dokku's org config has only the space
+# name (SIGNALWIRE_SPACE_NAME), so that works too.
+_space = os.getenv("SIGNALWIRE_SPACE") or os.getenv("SIGNALWIRE_SPACE_NAME", "")
+SIGNALWIRE_SPACE = _space if (not _space or "." in _space) else f"{_space}.signalwire.com"
 SIGNALWIRE_PHONE_NUMBER = os.getenv("SIGNALWIRE_PHONE_NUMBER", "")
 DISPLAY_PHONE_NUMBER = os.getenv("DISPLAY_PHONE_NUMBER", "")
-SWML_BASIC_AUTH_USER = os.getenv("SWML_BASIC_AUTH_USER", "")
+# The SDK's own default user when only the password is set.
+SWML_BASIC_AUTH_USER = os.getenv("SWML_BASIC_AUTH_USER") or "signalwire"
 SWML_BASIC_AUTH_PASSWORD = os.getenv("SWML_BASIC_AUTH_PASSWORD", "")
-SWML_PROXY_URL_BASE = os.getenv("SWML_PROXY_URL_BASE", "")
+SWML_PROXY_URL_BASE = os.getenv("SWML_PROXY_URL_BASE") or os.getenv("APP_URL", "")
+
+
+def e164(number):
+    """A US number in E.164. Dokku strips the leading + from config values,
+    and "+1" in front of an 11-digit number would dial the wrong thing."""
+    digits = "".join(c for c in str(number or "") if c.isdigit())
+    if len(digits) == 10:
+        return f"+1{digits}"
+    return f"+{digits}" if digits else ""
 
 # OpenDental API
 OPENDENTAL_BASE_URL = os.getenv("OPENDENTAL_BASE_URL", "https://api.opendental.com/api/v1")

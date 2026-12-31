@@ -392,12 +392,12 @@ Callers can check, add, or update their dental insurance information. The `save_
                  │              │  │                                      │
                  │"You have     │  │ Questions:                           │
                  │ Delta Dental │  │  1. Carrier name                     │
-                 │ PPO, member  │  │  2. Policyholder                     │
-                 │ ID DEN123456"│  │  3. Relationship (Self/Spouse/etc.)  │
-                 └──────┬───────┘  │  4. Member ID (confirm)              │
-                        │          │  5. Group number (optional)          │
-                   update│ no      │  6. Subscriber DOB                   │
-                  yes /   \        │  7. Employer (optional)              │
+                 │ PPO, member  │  │  2. Relationship (Self/Spouse/etc.)  │
+                 │ ID DEN123456"│  │  3. Member ID (confirm)              │
+                 └──────┬───────┘  │  4. Group number (optional)          │
+                        │          │  5. Employer (optional)              │
+                   update│ no      │                                      │
+                  yes /   \        │                                      │
                      /     \       └──────────────┬───────────────────────┘
                     ▼       ▼                     │
   ┌───────────────────┐  ┌────────┐               ▼
@@ -770,11 +770,9 @@ For patients due for recall (cleaning, checkup) who haven't scheduled yet.
                           │ log_outbound_call      │
                           └────────────────────────┘
 
-                          ┌───────────────────┐
-                          │ unable_to_reach   │ (reachable from any step
-                          │                   │  if voicemail/no answer)
-                          │ → log_and_end     │
-                          └───────────────────┘
+   unable_to_reach_tool (confirm_or_act, offer_scheduling): voicemail or
+   wrong number. Gated, so it can't end a call with the patient on it;
+   logs the attempt, leaves the message and hangs up.
 ```
 
 ---
@@ -815,16 +813,15 @@ For patients due for recall (cleaning, checkup) who haven't scheduled yet.
 | Step | Mode | Functions Available | Valid Next Steps |
 |------|------|--------------------|-----------------|
 | `greeting` | -- | none | `confirm_or_act`, `offer_scheduling` |
-| `confirm_or_act` | tool | `confirm_outbound` | `handle_reschedule`, `handle_cancel`, `log_and_end` |
+| `confirm_or_act` | tool | `confirm_outbound`, `unable_to_reach_tool` | `handle_reschedule`, `handle_cancel`, `log_and_end` |
 | `handle_cancel` | tool | `cancel_outbound`, `confirm_outbound` | `log_and_end` |
 | `handle_reschedule` | gather_info | none | `search_resched_slots` |
 | `search_resched_slots` | tool | `search_available_slots` | `present_resched_options`, `log_and_end` |
 | `present_resched_options` | tool | `reschedule_outbound` | `log_and_end`, `handle_reschedule` |
-| `offer_scheduling` | tool | `decline_recall` | `collect_recall_prefs`, `log_and_end` |
+| `offer_scheduling` | tool | `decline_recall`, `unable_to_reach_tool` | `collect_recall_prefs`, `log_and_end` |
 | `collect_recall_prefs` | gather_info | none | `search_recall_slots` |
 | `search_recall_slots` | tool | `search_available_slots` | `present_recall_options`, `log_and_end` |
 | `present_recall_options` | tool | `book_recall` | `log_and_end`, `collect_recall_prefs` |
-| `unable_to_reach` | tool | `unable_to_reach_tool` | `log_and_end` |
 | `log_and_end` | tool | `log_outbound_call` | -- |
 
 ---
@@ -865,8 +862,8 @@ For patients due for recall (cleaning, checkup) who haven't scheduled yet.
 | 4 | `reschedule_outbound` | `option_number` (1-5) | Reschedules to new slot |
 | 5 | `book_recall` | `option_number` (1-5) | Books recall appointment |
 | 6 | `decline_recall` | -- | Logs patient declining recall |
-| 7 | `unable_to_reach_tool` | `reason` (voicemail/no_answer/wrong_number) | Logs failed contact attempt |
-| 8 | `log_outbound_call` | `outcome`, `notes` | Logs call result to OpenDental + local DB |
+| 7 | `unable_to_reach_tool` | `reason` (voicemail/no_answer/wrong_number) | Voicemail or wrong number: logs the attempt, leaves a message, hangs up (gated) |
+| 8 | `log_outbound_call` | `outcome`, `notes` | Logs call result to OpenDental + local DB; the outcome the functions recorded wins over `outcome` |
 
 ---
 

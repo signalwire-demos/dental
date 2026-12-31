@@ -72,7 +72,7 @@ class OutboundConfirmAgent(AgentBase):
             "Say times naturally: 'nine thirty AM' not '09:30'. Say dates naturally: 'Tuesday February 26th' not '2026-02-26'.",
             "Use provider titles: 'Dr. Smith' not 'provider 1'. Use first names for hygienists.",
             "Be respectful of the patient's time — this is an outbound call they didn't initiate.",
-            "If you reach voicemail, leave a brief message and end the call.",
+            "If you reach voicemail or the wrong person, call unable_to_reach_tool; it leaves the message and ends the call.",
         ])
 
         # Voice
@@ -136,11 +136,12 @@ class OutboundConfirmAgent(AgentBase):
             "Read the appointment details from the outbound context",
             "Ask: 'Can you confirm you'll be there?'",
             "Call confirm_outbound only once the patient has said they'll be there; until they answer, wait",
+            "If this is voicemail or an answering machine, or they say it's the wrong number, call unable_to_reach_tool",
             "If they need to reschedule, proceed to handle_reschedule",
             "If they want to cancel, proceed to handle_cancel",
         ])
         confirm_or_act.set_step_criteria("Patient confirms, reschedules, or cancels")
-        confirm_or_act.set_functions(["confirm_outbound"])
+        confirm_or_act.set_functions(["confirm_outbound", "unable_to_reach_tool"])
         confirm_or_act.set_valid_steps(["handle_reschedule", "handle_cancel", "log_and_end"])
 
         handle_cancel = ctx.add_step("handle_cancel")
@@ -161,7 +162,8 @@ class OutboundConfirmAgent(AgentBase):
             .set_gather_info(
                 output_key="resched_prefs_answers",
                 completion_action="next_step",
-                prompt="Let's find a new time that works better for you."
+                prompt=("You are finding a new appointment time that works better for the caller. "
+                        "Ask only the current question; don't repeat an introduction.")
             ) \
             .add_gather_question(
                 "new_preferred_date",
@@ -191,7 +193,7 @@ class OutboundConfirmAgent(AgentBase):
         present_resched_options.add_bullets("Process", [
             "Read the available slots",
             "When the patient picks one, call reschedule_outbound with that option_number",
-            "If none work, apologize and say we'll call back with more options",
+            "If none work, offer to try a different date (go back to handle_reschedule), or tell them they can call the office to find a time",
         ])
         present_resched_options.set_step_criteria("Patient picks a slot or declines")
         present_resched_options.set_functions(["reschedule_outbound"])
@@ -206,9 +208,10 @@ class OutboundConfirmAgent(AgentBase):
             "Ask: 'Would you like to schedule that now?'",
             "If yes, proceed to collect recall preferences",
             "Call decline_recall only once the patient has said they don't want to schedule now",
+            "If this is voicemail or an answering machine, or they say it's the wrong number, call unable_to_reach_tool",
         ])
         offer_scheduling.set_step_criteria("Patient accepts or declines scheduling")
-        offer_scheduling.set_functions(["decline_recall"])
+        offer_scheduling.set_functions(["decline_recall", "unable_to_reach_tool"])
         offer_scheduling.set_valid_steps(["collect_recall_prefs", "log_and_end"])
 
         # collect_recall_prefs (gather) — next_step → search_recall_slots
@@ -218,7 +221,8 @@ class OutboundConfirmAgent(AgentBase):
             .set_gather_info(
                 output_key="recall_prefs_answers",
                 completion_action="next_step",
-                prompt="Let's find a good time for your appointment."
+                prompt=("You are finding a good time for the caller's appointment. "
+                        "Ask only the current question; don't repeat an introduction.")
             ) \
             .add_gather_question(
                 "preferred_date",
@@ -255,17 +259,6 @@ class OutboundConfirmAgent(AgentBase):
         present_recall_options.set_valid_steps(["log_and_end", "collect_recall_prefs"])
 
         # ── Unable to Reach / End ────────────────────────────────────
-
-        unable_to_reach_step = ctx.add_step("unable_to_reach")
-        unable_to_reach_step.add_section("Task", "Handle voicemail or no answer")
-        unable_to_reach_step.add_bullets("Process", [
-            "If voicemail: leave a brief message asking them to call back",
-            f"Say: 'Hi, this is {config.PRACTICE_NAME} calling about your upcoming appointment. "
-            f"Please give us a call back at your convenience.'",
-            "Call unable_to_reach_tool to log the attempt",
-        ])
-        unable_to_reach_step.set_functions(["unable_to_reach_tool"])
-        unable_to_reach_step.set_valid_steps([])
 
         log_and_end = ctx.add_step("log_and_end")
         log_and_end.add_section("Task", "Log the call and end gracefully")
@@ -350,8 +343,7 @@ class OutboundConfirmAgent(AgentBase):
             agent.prompt_add_section("Appointment Details",
                 f"Patient: {first_name} {last_name}\n"
                 f"Appointment: {time_display} with {provider_name}\n"
-                f"Procedure: {note or 'General'}\n"
-                f"AptNum: {apt_num}"
+                f"Procedure: {note or 'General'}"
             )
 
         elif call_type == "recall":
@@ -380,8 +372,7 @@ class OutboundConfirmAgent(AgentBase):
 
             agent.prompt_add_section("Recall Details",
                 f"Patient: {first_name} {last_name}\n"
-                f"Recall type: {recall_label}\n"
-                f"PatNum: {pat_num}"
+                f"Recall type: {recall_label}"
             )
 
     # ── SWAIG Tools ──────────────────────────────────────────────────
@@ -444,16 +435,18 @@ class OutboundConfirmAgent(AgentBase):
             call_id = _call_id(raw_data)
             state = load_call_state(call_id)
 
-            if apt_num:
-                od.confirm_appointment(apt_num, confirm_val="Confirmed")
+            ok = bool(apt_num) and bool(od.confirm_appointment(apt_num, confirm_val="Confirmed"))
+            if ok:
                 today = datetime.now().strftime("%m/%d")
                 od.append_appointment_note(apt_num, f"Confirmed via AI call {today}")
 
-            state["outcome"] = "confirmed"
+            state["outcome"] = "confirmed" if ok else "confirm_failed"
             save_call_state(call_id, state)
 
             result = SwaigFunctionResult(
-                "Your appointment is confirmed! We'll see you then."
+                "Your appointment is confirmed! We'll see you then." if ok else
+                "I couldn't mark it confirmed in our system, but your appointment "
+                "is still on the schedule. The office will follow up."
             )
             _change_step(result, "log_and_end")
             return result
@@ -492,16 +485,19 @@ class OutboundConfirmAgent(AgentBase):
             call_id = _call_id(raw_data)
             state = load_call_state(call_id)
 
-            if apt_num:
-                od.cancel_appointment(apt_num)
+            ok = bool(apt_num) and bool(od.cancel_appointment(apt_num))
+            if ok:
                 today = datetime.now().strftime("%m/%d")
                 od.append_appointment_note(apt_num, f"Cancelled via AI call {today}")
 
-            state["outcome"] = "cancelled"
+            state["outcome"] = "cancelled" if ok else "cancel_failed"
             save_call_state(call_id, state)
 
             result = SwaigFunctionResult(
                 "Your appointment has been cancelled. If you need to rebook, just give us a call."
+                if ok else
+                "I wasn't able to cancel it in our system, so it's still on the schedule. "
+                "Please give the office a call to cancel."
             )
             _change_step(result, "log_and_end")
             return result
@@ -560,7 +556,7 @@ class OutboundConfirmAgent(AgentBase):
                 save_call_state(call_id, state)
                 result = SwaigFunctionResult(
                     "I couldn't find any openings in that timeframe. "
-                    "We'll call you back with more options, or you can call us anytime."
+                    "Please give the office a call and we'll find a time that works."
                 )
                 _change_step(result, "log_and_end")
                 return result
@@ -645,24 +641,27 @@ class OutboundConfirmAgent(AgentBase):
             new_op = new_slot.get("OpNum")
             new_prov = new_slot.get("ProvNum")
 
-            if apt_num:
-                od.reschedule_appointment(
-                    apt_num=apt_num,
-                    new_datetime=new_datetime,
-                    new_op=new_op,
-                    new_prov_num=new_prov,
-                )
+            ok = bool(apt_num) and bool(od.reschedule_appointment(
+                apt_num=apt_num,
+                new_datetime=new_datetime,
+                new_op=new_op,
+                new_prov_num=new_prov,
+            ))
+            if ok:
                 today = datetime.now().strftime("%m/%d")
                 od.append_appointment_note(apt_num, f"Rescheduled via AI call {today}")
 
             provider_name = providers_cache.get(new_prov, "your provider")
             time_display = od.format_datetime_voice(new_datetime)
 
-            state["outcome"] = "rescheduled"
+            state["outcome"] = "rescheduled" if ok else "reschedule_failed"
             save_call_state(call_id, state)
 
             result = SwaigFunctionResult(
                 f"Your appointment has been rescheduled to {time_display} with {provider_name}."
+                if ok else
+                "I wasn't able to move it in our system, so your original time still stands. "
+                "Please give the office a call to reschedule."
             )
             _change_step(result, "log_and_end")
             return result
@@ -717,15 +716,15 @@ class OutboundConfirmAgent(AgentBase):
             prov_num = selected.get("ProvNum")
             recall_type = recall_info.get("recall_type", "Prophy")
 
-            if pat_num:
-                od.book_appointment(
-                    pat_num=pat_num,
-                    op_num=op_num,
-                    apt_datetime=apt_datetime,
-                    pattern="/XXXXXXXXXX/",  # 60 min for cleaning
-                    prov_num=prov_num,
-                    note=f"{recall_type} - booked via outbound call",
-                )
+            ok = bool(pat_num) and bool(od.book_appointment(
+                pat_num=pat_num,
+                op_num=op_num,
+                apt_datetime=apt_datetime,
+                pattern="/XXXXXXXXXX/",  # 60 min, the length the search used
+                prov_num=prov_num,
+                note=f"{recall_type} - booked via outbound call",
+            ))
+            if ok:
                 od.update_recall_status(
                     pat_num, recall_type=recall_type,
                     status="Scheduled", note="Scheduled via AI outbound call"
@@ -734,11 +733,14 @@ class OutboundConfirmAgent(AgentBase):
             provider_name = providers_cache.get(prov_num, "your provider")
             time_display = od.format_datetime_voice(apt_datetime)
 
-            state["outcome"] = "recall_booked"
+            state["outcome"] = "recall_booked" if ok else "recall_booking_failed"
             save_call_state(call_id, state)
 
             result = SwaigFunctionResult(
                 f"Your {recall_type.lower()} appointment is booked for {time_display} with {provider_name}."
+                if ok else
+                "I wasn't able to book that time in our system. "
+                "Please give the office a call and we'll get you scheduled."
             )
             _change_step(result, "log_and_end")
             return result
@@ -794,15 +796,32 @@ class OutboundConfirmAgent(AgentBase):
             _change_step(result, "log_and_end")
             return result
 
+        def _log_outcome(raw_data, outcome, notes=""):
+            """Commlog in OpenDental plus the local call log."""
+            global_data = (raw_data or {}).get("global_data", {})
+            profile = global_data.get("patient_profile", {})
+            pat_num = profile.get("PatNum")
+            summary = f"Outbound AI call - Outcome: {outcome}"
+            if notes:
+                summary += f" - {notes}"
+            if pat_num:
+                od.create_commlog(pat_num, summary, mode="Phone")
+            save_call_log(
+                call_id=_call_id(raw_data),
+                pat_num=pat_num,
+                patient_name=f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip(),
+                phone="outbound",
+                intent=f"outbound_{global_data.get('call_type', 'confirmation')}",
+                outcome=outcome,
+                apt_num=global_data.get("appointment", {}).get("AptNum"),
+                summary=summary,
+            )
+
         # 7. UNABLE TO REACH
         @self.tool(
             name="unable_to_reach_tool",
-            description="Log a failed contact attempt (voicemail, no answer, wrong number).",
+            description="Voicemail, an answering machine, or the wrong number: leave a short message, log the attempt and end the call.",
             wait_file="/sounds/typing.mp3",
-            function_fillers={"en-US": [
-                "Logging the contact attempt.",
-                "Making a note for the office.",
-            ]},
             parameters={
                 "type": "object",
                 "properties": {
@@ -814,18 +833,27 @@ class OutboundConfirmAgent(AgentBase):
                 },
                 "required": ["reason"],
             },
+            # This hangs up, so it must not end a call with the patient on it.
+            gates=[gate(
+                "not_the_patient",
+                "In `conversation`, is the other side a voicemail greeting or answering machine, or did the person who answered say this is the wrong number or that the patient isn't someone they know?",
+                true_means="It's a machine, or the wrong number.",
+                false_means="A person is on the line who may be the patient, or it isn't clear yet.",
+                refused="unable_to_reach_tool was not run: it isn't clear this is voicemail or a wrong number. Carry on with the call.",
+            )],
         )
         def unable_to_reach_tool(args, raw_data):
-            call_id = _call_id(raw_data)
-            state = load_call_state(call_id)
             reason = args.get("reason", "no_answer")
-
-            state["outcome"] = f"unable_to_reach:{reason}"
-            save_call_state(call_id, state)
-
-            result = SwaigFunctionResult(f"Logged: unable to reach ({reason}).")
-            _change_step(result, "log_and_end")
-            return result
+            _log_outcome(raw_data, f"unable_to_reach:{reason}")
+            say = ("Sorry to bother you, it looks like we have the wrong number. Goodbye."
+                   if reason == "wrong_number" else
+                   f"Hi, this is {config.PRACTICE_NAME} calling about your upcoming appointment. "
+                   "Please give us a call back at your convenience. Thank you!")
+            return (SwaigFunctionResult(
+                        tool_result="Logged. The message is playing and the call will end.",
+                        tool_prompt="Say nothing more.")
+                    .say(say)
+                    .hangup())
 
         # 8. LOG OUTBOUND CALL
         @self.tool(
@@ -852,32 +880,11 @@ class OutboundConfirmAgent(AgentBase):
             },
         )
         def log_outbound_call(args, raw_data):
-            global_data = (raw_data or {}).get("global_data", {})
-            profile = global_data.get("patient_profile", {})
-            call_id = _call_id(raw_data)
-            state = load_call_state(call_id)
-
-            pat_num = profile.get("PatNum")
-            outcome = args.get("outcome", state.get("outcome", "unknown"))
-            notes = args.get("notes", "")
-
-            summary = f"Outbound AI call - Outcome: {outcome}"
-            if notes:
-                summary += f" - {notes}"
-
-            if pat_num:
-                od.create_commlog(pat_num, summary, mode="Phone")
-
-            save_call_log(
-                call_id=call_id,
-                pat_num=pat_num,
-                patient_name=f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip(),
-                phone="outbound",
-                intent=f"outbound_{global_data.get('call_type', 'confirmation')}",
-                outcome=outcome,
-                apt_num=global_data.get("appointment", {}).get("AptNum"),
-                summary=summary,
-            )
+            state = load_call_state(_call_id(raw_data))
+            # What the functions actually did wins over the model's account;
+            # the model's word only fills in when nothing was recorded.
+            outcome = state.get("outcome") or args.get("outcome") or "unknown"
+            _log_outcome(raw_data, outcome, args.get("notes", ""))
 
             # say() is an action, so the whole goodbye plays before hangup().
             return (SwaigFunctionResult(
