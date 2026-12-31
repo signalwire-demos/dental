@@ -11,12 +11,40 @@ import json
 from datetime import datetime, timedelta
 from signalwire import AgentBase
 from signalwire.core.function_result import SwaigFunctionResult
+from signalwire.core.semantic_gate import SemanticGate
 
 import config
 import opendental_client as od
 from state_store import load_call_state, save_call_state, save_call_log
 
 logger = logging.getLogger(__name__)
+
+
+def spoken_result(response):
+    """A function result after which the model must answer the patient in words.
+
+    back_to_back_functions(False) sends the next request with tool_choice
+    "none", so the result is followed by speech and the next function waits
+    for the patient. The platform keeps the setting for the rest of the call,
+    so every result in this agent sets it one way or the other (see
+    _change_step).
+    """
+    return SwaigFunctionResult(response).back_to_back_functions(False)
+
+def gate(gate_id, question, true_means, false_means, refused, threshold=0.8):
+    """A semantic gate: before the platform runs the function, a decision
+    model answers `question` about the conversation. When it says no, the
+    function doesn't run and the model is told `refused`, with chaining
+    off, so it asks the patient instead of acting for them."""
+    return SemanticGate(
+        question,
+        threshold=threshold,
+        on_fail=SwaigFunctionResult(refused).back_to_back_functions(False),
+        true_means=true_means,
+        false_means=false_means,
+        id=gate_id,
+    )
+
 
 
 class OutboundConfirmAgent(AgentBase):
@@ -107,7 +135,7 @@ class OutboundConfirmAgent(AgentBase):
         confirm_or_act.add_bullets("Process", [
             "Read the appointment details from the outbound context",
             "Ask: 'Can you confirm you'll be there?'",
-            "If yes, call confirm_outbound",
+            "Call confirm_outbound only once the patient has said they'll be there; until they answer, wait",
             "If they need to reschedule, proceed to handle_reschedule",
             "If they want to cancel, proceed to handle_cancel",
         ])
@@ -124,7 +152,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         handle_cancel.set_step_criteria("Cancel confirmed or reversed")
         handle_cancel.set_functions(["cancel_outbound", "confirm_outbound"])
-        handle_cancel.set_valid_steps(["log_and_end"])
+        handle_cancel.set_valid_steps([])
 
         # collect_resched_prefs (gather) — next_step → search_resched_slots
         ctx.add_step("handle_reschedule") \
@@ -156,7 +184,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         search_resched_slots.set_step_criteria("Slots found")
         search_resched_slots.set_functions(["search_available_slots"])
-        search_resched_slots.set_valid_steps(["present_resched_options", "log_and_end"])
+        search_resched_slots.set_valid_steps([])
 
         present_resched_options = ctx.add_step("present_resched_options")
         present_resched_options.add_section("Task", "Present new time slots")
@@ -177,7 +205,7 @@ class OutboundConfirmAgent(AgentBase):
             "Read the recall details from the outbound context",
             "Ask: 'Would you like to schedule that now?'",
             "If yes, proceed to collect recall preferences",
-            "If no, call decline_recall",
+            "Call decline_recall only once the patient has said they don't want to schedule now",
         ])
         offer_scheduling.set_step_criteria("Patient accepts or declines scheduling")
         offer_scheduling.set_functions(["decline_recall"])
@@ -213,7 +241,7 @@ class OutboundConfirmAgent(AgentBase):
         ])
         search_recall_slots.set_step_criteria("Slots found")
         search_recall_slots.set_functions(["search_available_slots"])
-        search_recall_slots.set_valid_steps(["present_recall_options", "log_and_end"])
+        search_recall_slots.set_valid_steps([])
 
         present_recall_options = ctx.add_step("present_recall_options")
         present_recall_options.add_section("Task", "Present recall appointment options")
@@ -237,13 +265,13 @@ class OutboundConfirmAgent(AgentBase):
             "Call unable_to_reach_tool to log the attempt",
         ])
         unable_to_reach_step.set_functions(["unable_to_reach_tool"])
-        unable_to_reach_step.set_valid_steps(["log_and_end"])
+        unable_to_reach_step.set_valid_steps([])
 
         log_and_end = ctx.add_step("log_and_end")
         log_and_end.add_section("Task", "Log the call and end gracefully")
         log_and_end.add_bullets("Process", [
-            "Call log_outbound_call with the outcome and any notes",
-            f"Say a brief goodbye: 'Thanks, have a great day!'",
+            "Tell the patient the result in one short sentence if you haven't yet",
+            "Call log_outbound_call with the outcome and any notes. It says goodbye and ends the call, so don't say goodbye yourself",
         ])
         log_and_end.set_functions(["log_outbound_call"])
         log_and_end.set_valid_steps([])
@@ -366,9 +394,17 @@ class OutboundConfirmAgent(AgentBase):
                 return "unknown"
             return raw_data.get("call_id", "unknown")
 
+        # Steps whose task is to call their one function as soon as they're
+        # entered: search for slots, or log the call once its outcome is set.
+        run_on_entry = {"search_resched_slots", "search_recall_slots", "log_and_end"}
+
         def _change_step(result, step):
             logger.info(f"outbound step_change: -> {step}")
             result.swml_change_step(step)
+            # Into a step that runs its function on entry, allow that one call
+            # straight after this result; anywhere else the model answers the
+            # patient first, and the next function waits for them.
+            result.back_to_back_functions(step in run_on_entry)
 
         providers_cache = self._providers_cache
 
@@ -383,6 +419,23 @@ class OutboundConfirmAgent(AgentBase):
                 "Locking that in for you.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # The greeting asks the question and moves to confirm_or_act by
+            # itself, so the model can confirm in the same response, before
+            # the patient has answered. The gate asks a decision model, before
+            # the platform runs the function, whether the patient said yes.
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn say they "
+                "will keep the appointment, either by confirming they'll be "
+                "there or by deciding not to cancel it?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "confirm_outbound was not run: the patient hasn't confirmed "
+                    "the appointment."
+                ).back_to_back_functions(False),
+                true_means="The patient said they'll be there, or that they want to keep it.",
+                false_means="The patient hasn't answered yet, or asked something, or wants to change or cancel it.",
+                id="patient_confirmed",
+            )],
         )
         def confirm_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -415,6 +468,22 @@ class OutboundConfirmAgent(AgentBase):
                 "Removing that appointment from the schedule.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # handle_cancel is entered by the model itself, with no function
+            # result before it, so nothing else stops it cancelling before
+            # the patient answers "are you sure?".
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn agree to "
+                "cancel the appointment when they had just been asked whether "
+                "they're sure they want to cancel it?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "cancel_outbound was not run: the patient hasn't confirmed "
+                    "the cancellation. Ask whether they're sure."
+                ).back_to_back_functions(False),
+                true_means="The patient was just asked whether to cancel and said yes.",
+                false_means="The patient hasn't been asked to confirm, hasn't answered, or said no.",
+                id="patient_confirmed_cancel",
+            )],
         )
         def cancel_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -517,6 +586,12 @@ class OutboundConfirmAgent(AgentBase):
                 f"Found {len(top_slots)} opening{'s' if len(top_slots) > 1 else ''}.\n{summary_text}"
             )
             result.update_global_data({"booking_state": {"slot_summaries": summaries}})
+            # Move to the step that offers these slots, so the model doesn't
+            # have to step there itself
+            if call_type == "recall":
+                _change_step(result, "present_recall_options")
+            else:
+                _change_step(result, "present_resched_options")
             return result
 
         # 4. RESCHEDULE OUTBOUND
@@ -539,6 +614,15 @@ class OutboundConfirmAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number, and this commits it with no
+            # read-back, so it must be the patient's own choice.
+            gates=[gate(
+                "patient_chose_new_slot",
+                "In `conversation`, did the patient's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the caller from the office had just read?",
+                true_means="The patient picked that option.",
+                false_means="The patient asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="reschedule_outbound was not run: the patient hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def reschedule_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -551,7 +635,7 @@ class OutboundConfirmAgent(AgentBase):
             slots = state.get("available_slots") or []
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
-                return SwaigFunctionResult("Invalid slot selection.")
+                return spoken_result("Invalid slot selection.")
 
             new_slot = slots[idx]
             new_datetime = new_slot.get("DateTimeStart", "")
@@ -600,6 +684,15 @@ class OutboundConfirmAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number, and this commits it with no
+            # read-back, so it must be the patient's own choice.
+            gates=[gate(
+                "patient_chose_recall_slot",
+                "In `conversation`, did the patient's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the caller from the office had just read?",
+                true_means="The patient picked that option.",
+                false_means="The patient asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="book_recall was not run: the patient hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def book_recall(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -613,7 +706,7 @@ class OutboundConfirmAgent(AgentBase):
             slots = state.get("available_slots") or []
             idx = option_number - 1
             if idx < 0 or idx >= len(slots):
-                return SwaigFunctionResult("Invalid slot selection.")
+                return spoken_result("Invalid slot selection.")
 
             selected = slots[idx]
             apt_datetime = selected.get("DateTimeStart", "")
@@ -657,6 +750,21 @@ class OutboundConfirmAgent(AgentBase):
                 "Understood, we'll follow up later.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # The greeting asks the question and moves to offer_scheduling by
+            # itself, so the model can record a refusal before the patient has
+            # answered.
+            gates=[SemanticGate(
+                "In `conversation`, did the patient's most recent turn decline "
+                "to schedule the recall appointment now?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "decline_recall was not run: the patient hasn't declined "
+                    "scheduling."
+                ).back_to_back_functions(False),
+                true_means="The patient said they don't want to schedule now.",
+                false_means="The patient hasn't answered yet, wants to schedule, or said something else.",
+                id="patient_declined",
+            )],
         )
         def decline_recall(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -768,7 +876,12 @@ class OutboundConfirmAgent(AgentBase):
                 summary=summary,
             )
 
-            return SwaigFunctionResult("Call logged. Goodbye!")
+            # say() is an action, so the whole goodbye plays before hangup().
+            return (SwaigFunctionResult(
+                        tool_result="Call logged. The goodbye is playing and the call will end.",
+                        tool_prompt="Say nothing more.")
+                    .say("Thanks, have a great day! Goodbye.")
+                    .hangup())
 
 
 # ── Helpers ──────────────────────────────────────────────────────────

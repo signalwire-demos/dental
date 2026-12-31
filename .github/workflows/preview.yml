@@ -1,0 +1,30 @@
+# Preview environments for pull requests - calls reusable workflow from dokku-deploy-system
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+# The repo default is read-only (default_workflow_permissions: read), and a
+# reusable workflow cannot grant itself more than the caller has. Without this
+# block the preview deploys, then the job 403s posting the URL to the PR:
+#   Resource not accessible by integration
+#   x-accepted-github-permissions: issues=write; pull_requests=write
+# deploy.yml declares its own block for the same reason.
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  statuses: write
+  deployments: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+
+jobs:
+  preview:
+    uses: signalwire-demos/dokku-deploy-system/.github/workflows/preview.yml@main
+    secrets: inherit
+    # Optional: customize memory limit for previews
+    # with:
+    #   memory_limit: '256m'
