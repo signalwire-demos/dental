@@ -18,6 +18,7 @@ from signalwire.core.semantic_gate import SemanticGate
 
 import config
 import opendental_client as od
+import swml_handler
 from state_store import (
     load_call_state, save_call_state, delete_call_state,
     cleanup_stale_states, build_ai_summary, save_call_log, get_all_call_logs,
@@ -1914,6 +1915,7 @@ def create_server():
             "display": config.DISPLAY_PHONE_NUMBER or config.SIGNALWIRE_PHONE_NUMBER,
             "practice": config.PRACTICE_NAME,
             "mock_mode": config.MOCK_MODE,
+            "swml_handler": swml_handler.status,
         }
 
     def upcoming_appointments(days):
@@ -1999,6 +2001,9 @@ def create_server():
 
     # Start outbound scheduler if enabled
     start_scheduler()
+
+    # Point this app's External SWML Handler at its /swml (see swml_handler.py)
+    swml_handler.start()
 
     print_startup_url()
     return server
