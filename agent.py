@@ -43,6 +43,21 @@ def spoken_result(response):
     """
     return SwaigFunctionResult(response).back_to_back_functions(False)
 
+def gate(gate_id, question, true_means, false_means, refused, threshold=0.8):
+    """A semantic gate: before the platform runs the function, a decision
+    model answers `question` about the conversation. When it says no, the
+    function doesn't run and the model is told `refused`, with chaining
+    off, so it asks the caller instead of acting for them."""
+    return SemanticGate(
+        question,
+        threshold=threshold,
+        on_fail=SwaigFunctionResult(refused).back_to_back_functions(False),
+        true_means=true_means,
+        false_means=false_means,
+        id=gate_id,
+    )
+
+
 
 class DentalAgent(AgentBase):
     """Dental Office Voice AI — Appointments, confirmations, and patient onboarding."""
@@ -497,8 +512,7 @@ class DentalAgent(AgentBase):
         wrap_up.add_bullets("Process", [
             "Ask if there's anything else the caller needs",
             "If they need more help, call restart to go back to identify_intent",
-            f"Say a brief, warm goodbye: 'Thanks for calling {config.PRACTICE_NAME}! Have a great day.'",
-            "Call log_call to record this interaction",
+            "When they say that's all, call log_call with a short summary. It says goodbye and ends the call, so don't say goodbye yourself",
         ])
         wrap_up.set_functions(["log_call", "restart"])
         wrap_up.set_valid_steps([])
@@ -660,6 +674,15 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["intent"],
             },
+            # Only the caller decides where the call goes: a question about
+            # something else must not start a cancellation or a booking.
+            gates=[gate(
+                "caller_asked_for_intent",
+                "In `conversation`, has the caller asked to do what `intent` in `proposed_function` names (book a new appointment, confirm, reschedule or cancel an existing one, or deal with their insurance), and not changed their mind since?",
+                true_means="The caller asked for this.",
+                false_means="The caller asked for something else, only asked a question, or hasn't said what they need.",
+                refused="route_intent was not run: the caller hasn't asked for that. Ask what they'd like to do.",
+            )],
         )
         def route_intent(args, raw_data):
             intent = args.get("intent", "book")
@@ -888,6 +911,15 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number. Without this it could pick
+            # one while the caller is still asking about the choices.
+            gates=[gate(
+                "caller_chose_slot",
+                "In `conversation`, did the caller's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the receptionist had just read?",
+                true_means="The caller picked that option.",
+                false_means="The caller asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="select_slot was not run: the caller hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def select_slot(args, raw_data):
             option_number = args.get("option_number", 1)
@@ -934,6 +966,15 @@ class DentalAgent(AgentBase):
                 "Reserving your spot.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # Booking is the commitment: the caller must have said yes to the
+            # read-back, not just picked a time or asked about it.
+            gates=[gate(
+                "caller_agreed_to_book",
+                "In `conversation`, did the caller's most recent turn agree to book the appointment the receptionist had just read back?",
+                true_means="The caller said yes to booking it.",
+                false_means="The caller hasn't been asked yet, asked a question, hesitated, or said no.",
+                refused="book_appointment was not run: the caller hasn't agreed to book it. Read back the time and ask whether to book it.",
+            )],
         )
         def book_appointment_tool(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -1115,6 +1156,15 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["appointment_number"],
             },
+            # Picking the appointment can confirm it straight away (the
+            # confirm step runs on entry), so it must be the one the caller meant.
+            gates=[gate(
+                "caller_chose_appointment",
+                "In `conversation`, did the caller say which of their appointments they mean, and is it the one numbered `appointment_number` in `proposed_function` in the list the receptionist read?",
+                true_means="The caller identified that appointment.",
+                false_means="The caller hasn't said which one, or meant a different one.",
+                refused="select_appointment_tool was not run: the caller hasn't said which appointment. Ask which one they mean.",
+            )],
         )
         def select_appointment_tool(args, raw_data):
             apt_number = args.get("appointment_number", 1)
@@ -1196,6 +1246,16 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number. Without this it could pick
+            # one while the caller is still asking about the choices.
+            # There is no read-back step: choosing the option moves the appointment.
+            gates=[gate(
+                "caller_chose_new_slot",
+                "In `conversation`, did the caller's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the receptionist had just read?",
+                true_means="The caller picked that option.",
+                false_means="The caller asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="reschedule_appointment_tool was not run: the caller hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def reschedule_appointment_tool(args, raw_data):
             option_number = args.get("option_number", 1)
@@ -1250,6 +1310,15 @@ class DentalAgent(AgentBase):
                 "Removing that from the schedule.",
             ]},
             parameters={"type": "object", "properties": {}, "required": []},
+            # Cancelling can't be undone on the call; it needs a yes to
+            # "are you sure?".
+            gates=[gate(
+                "caller_confirmed_cancel",
+                "In `conversation`, did the caller's most recent turn agree to cancel the appointment when they had just been asked whether they're sure they want to cancel it?",
+                true_means="The caller was just asked whether to cancel and said yes.",
+                false_means="The caller hasn't been asked to confirm, hasn't answered, hesitated, or said no.",
+                refused="cancel_appointment_tool was not run: the caller hasn't confirmed the cancellation. Ask whether they're sure.",
+            )],
         )
         def cancel_appointment_tool(args, raw_data):
             call_id = _call_id(raw_data)
@@ -1344,7 +1413,7 @@ class DentalAgent(AgentBase):
         # 15. LOG CALL
         @self.tool(
             name="log_call",
-            description="Log this call to the patient's chart. Call this before ending.",
+            description="Log this call to the patient's chart, say goodbye and end the call. Call it once the caller says they need nothing else.",
             wait_file="/sounds/typing.mp3",
             fillers={"en-US": [
                 "Just saving some notes to your chart.",
@@ -1360,6 +1429,15 @@ class DentalAgent(AgentBase):
                 },
                 "required": ["summary"],
             },
+            # log_call says goodbye and hangs up, so it must not cut off a
+            # caller who still needs something.
+            gates=[gate(
+                "caller_is_done",
+                "In `conversation`, has the caller said they don't need anything else, or said goodbye, in their most recent turn?",
+                true_means="The caller is finished: they said that's all, no thanks, or goodbye.",
+                false_means="The caller asked for something else, asked a question, or hasn't been asked whether they need anything else.",
+                refused="log_call was not run: the caller isn't finished. Help them, or ask if there's anything else they need.",
+            )],
         )
         def log_call(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -1386,7 +1464,12 @@ class DentalAgent(AgentBase):
                 summary=summary,
             )
 
-            return spoken_result("Call logged.")
+            # say() is an action, so the whole goodbye plays before hangup().
+            return (SwaigFunctionResult(
+                        tool_result="Call logged. The goodbye is playing and the call will end.",
+                        tool_prompt="Say nothing more.")
+                    .say(f"Thanks for calling {config.PRACTICE_NAME}! Have a great day.")
+                    .hangup())
 
         # 16. VERIFY IDENTITY (DOB check for returning callers)
         @self.tool(

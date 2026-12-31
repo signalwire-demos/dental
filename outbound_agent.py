@@ -31,6 +31,21 @@ def spoken_result(response):
     """
     return SwaigFunctionResult(response).back_to_back_functions(False)
 
+def gate(gate_id, question, true_means, false_means, refused, threshold=0.8):
+    """A semantic gate: before the platform runs the function, a decision
+    model answers `question` about the conversation. When it says no, the
+    function doesn't run and the model is told `refused`, with chaining
+    off, so it asks the patient instead of acting for them."""
+    return SemanticGate(
+        question,
+        threshold=threshold,
+        on_fail=SwaigFunctionResult(refused).back_to_back_functions(False),
+        true_means=true_means,
+        false_means=false_means,
+        id=gate_id,
+    )
+
+
 
 class OutboundConfirmAgent(AgentBase):
     """Outbound agent for appointment confirmations and recall reminders."""
@@ -255,8 +270,8 @@ class OutboundConfirmAgent(AgentBase):
         log_and_end = ctx.add_step("log_and_end")
         log_and_end.add_section("Task", "Log the call and end gracefully")
         log_and_end.add_bullets("Process", [
-            "Call log_outbound_call with the outcome and any notes",
-            f"Say a brief goodbye: 'Thanks, have a great day!'",
+            "Tell the patient the result in one short sentence if you haven't yet",
+            "Call log_outbound_call with the outcome and any notes. It says goodbye and ends the call, so don't say goodbye yourself",
         ])
         log_and_end.set_functions(["log_outbound_call"])
         log_and_end.set_valid_steps([])
@@ -599,6 +614,15 @@ class OutboundConfirmAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number, and this commits it with no
+            # read-back, so it must be the patient's own choice.
+            gates=[gate(
+                "patient_chose_new_slot",
+                "In `conversation`, did the patient's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the caller from the office had just read?",
+                true_means="The patient picked that option.",
+                false_means="The patient asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="reschedule_outbound was not run: the patient hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def reschedule_outbound(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -660,6 +684,15 @@ class OutboundConfirmAgent(AgentBase):
                 },
                 "required": ["option_number"],
             },
+            # The model picks the option number, and this commits it with no
+            # read-back, so it must be the patient's own choice.
+            gates=[gate(
+                "patient_chose_recall_slot",
+                "In `conversation`, did the patient's most recent turn choose the option numbered `option_number` in `proposed_function`, by its number or by its day, time or provider, from the options the caller from the office had just read?",
+                true_means="The patient picked that option.",
+                false_means="The patient asked a question, wants other choices, picked a different option, or hasn't answered.",
+                refused="book_recall was not run: the patient hasn't chosen that option. Ask which time they'd like.",
+            )],
         )
         def book_recall(args, raw_data):
             global_data = (raw_data or {}).get("global_data", {})
@@ -843,7 +876,12 @@ class OutboundConfirmAgent(AgentBase):
                 summary=summary,
             )
 
-            return spoken_result("Call logged. Goodbye!")
+            # say() is an action, so the whole goodbye plays before hangup().
+            return (SwaigFunctionResult(
+                        tool_result="Call logged. The goodbye is playing and the call will end.",
+                        tool_prompt="Say nothing more.")
+                    .say("Thanks, have a great day! Goodbye.")
+                    .hangup())
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
