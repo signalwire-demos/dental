@@ -1,0 +1,84 @@
+{
+  "name": "dental",
+  "description": "Dental receptionist - AI voice agent for booking, confirming, rescheduling and cancelling appointments (mock OpenDental data by default)",
+  "keywords": [
+    "signalwire",
+    "ai",
+    "agent",
+    "python",
+    "dental",
+    "voice"
+  ],
+  "env": {
+    "SWML_PROXY_URL_BASE": {
+      "description": "Public URL base for SWML callbacks (e.g., 'https://example.example.com')",
+      "required": true
+    },
+    "SWML_BASIC_AUTH_USER": {
+      "description": "Basic auth username for SWML endpoints",
+      "required": false
+    },
+    "SWML_BASIC_AUTH_PASSWORD": {
+      "description": "Basic auth password for SWML endpoints",
+      "required": false
+    },
+    "SIGNALWIRE_PHONE_NUMBER": {
+      "description": "The number patients dial; also the outbound caller ID",
+      "required": false
+    },
+    "DISPLAY_PHONE_NUMBER": {
+      "description": "How the dashboard shows the number (defaults to SIGNALWIRE_PHONE_NUMBER)",
+      "required": false
+    },
+    "PRACTICE_NAME": {
+      "description": "Name of the dental practice",
+      "value": "our dental office"
+    },
+    "MOCK_MODE": {
+      "description": "true uses the built-in mock OpenDental database; false calls the real OpenDental API (the Procfile defaults it to true)",
+      "value": "true"
+    },
+    "OPENDENTAL_DEVELOPER_KEY": {
+      "description": "OpenDental developer key (only with MOCK_MODE=false)",
+      "required": false
+    },
+    "OPENDENTAL_CUSTOMER_KEY": {
+      "description": "OpenDental customer key (only with MOCK_MODE=false)",
+      "required": false
+    },
+    "OUTBOUND_ENABLED": {
+      "description": "Run the scheduled outbound confirmation calls",
+      "value": "false"
+    },
+    "AGENT_NAME": {
+      "description": "Name for the SWML handler resource",
+      "value": "dental"
+    },
+    "PORT": {
+      "description": "Server port",
+      "value": "5000"
+    }
+  },
+  "formation": {
+    "web": {
+      "quantity": 1
+    }
+  },
+  "buildpacks": [
+    {
+      "url": "heroku/python"
+    }
+  ],
+  "healthchecks": {
+    "web": [
+      {
+        "type": "startup",
+        "name": "port listening",
+        "listening": true,
+        "attempts": 10,
+        "wait": 5,
+        "timeout": 60
+      }
+    ]
+  }
+}
