@@ -170,11 +170,11 @@ New callers go through `gather_info` to collect their details before anything el
 │  greeting   │────▶│  collect_patient (gather_info)   │────▶│ save_patient │
 │             │     │                                  │     │              │
 │ "Thanks for │     │ Questions:                       │     │ Calls        │
-│  calling!"  │     │  1. First name                   │     │ create_      │
-└─────────────┘     │  2. Last name                    │     │ patient_tool │
-                    │  3. Date of birth (confirm)      │     │              │
-                    │  4. Phone number (confirm)       │     └──────┬───────┘
-                    │  5. Email (optional)             │            │
+│  calling!"  │     │  1. First and last name (confirm)│     │ create_      │
+└─────────────┘     │  2. Date of birth (confirm)      │     │ patient_tool │
+                    │  3. Phone: the caller ID number? │     │              │
+                    │  4. Email (optional)             │     └──────┬───────┘
+                    │                                  │            │
                     └──────────────────────────────────┘   success / \ failure
                                                                /     \
                                                               ▼       ▼
@@ -195,9 +195,10 @@ The main booking flow — collect preferences, search, present options, confirm,
 │ identify_intent  │────▶│ collect_appt_prefs (gather_info) │────▶│ search_slots │
 │                  │     │                                  │     │              │
 │ route_intent     │     │ Questions:                       │     │ search_      │
-│ (intent="book")  │     │  1. Reason for visit             │     │ available_   │
-└──────────────────┘     │  2. Preferred date (confirm)     │     │ slots        │
-                         │  3. Morning / afternoon          │     └──────┬───────┘
+│ (intent="book")  │     │  1. Reason (skipped if already   │     │ available_   │
+└──────────────────┘     │     given to route_intent)       │     │ slots        │
+                         │  2. Preferred date (confirm)     │     └──────┬───────┘
+                         │  3. Morning / afternoon          │            │
                          │  4. Provider preference          │            │
                          └──────────────────────────────────┘    found / \ none
                                                                      /     \
