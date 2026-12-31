@@ -10,6 +10,10 @@ On Dokku, AGENT_NAME is the app name: "dental" in production and
 "dental-pr-N" for a PR preview, so a preview manages its own handler and
 never touches production's. Without SignalWire credentials (local runs,
 tests) it does nothing.
+
+Production (APP_ENV=production) also points SIGNALWIRE_PHONE_NUMBER's
+inbound calls at the same URL, so no dashboard step is needed. Previews
+never touch the number: a PR would otherwise take the real line.
 """
 import logging
 import os
@@ -20,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # What the last attempt did, for /api/phone. Never holds the URL: it carries
 # the basic-auth password.
-status = {"name": None, "ok": False, "action": None, "error": None}
+status = {"name": None, "ok": False, "action": None, "error": None, "number": None}
 
 
 def _host():
@@ -59,9 +63,50 @@ def _find(client, name):
     return None
 
 
+def _e164(number):
+    """Dokku strips a leading + from config values, so put it back."""
+    digits = "".join(c for c in str(number or "") if c.isdigit())
+    if len(digits) == 10:
+        return f"+1{digits}"
+    return f"+{digits}" if digits else None
+
+
+def _attach_number(client, url):
+    """Point the production number's inbound calls at our /swml.
+
+    Writes only when the number isn't already set to this URL, so a restart
+    doesn't touch it.
+    """
+    e164 = _e164(os.getenv("SIGNALWIRE_PHONE_NUMBER"))
+    result = {"e164": e164, "ok": False, "action": None, "error": None}
+    if os.getenv("APP_ENV") != "production":
+        result["action"] = "skipped (not production)"
+        return result
+    if not e164:
+        result["error"] = "SIGNALWIRE_PHONE_NUMBER not set"
+        return result
+    try:
+        # Matched exactly below, so this still works if the filter is ignored.
+        found = client.phone_numbers.list(
+            filter_number=e164, page_size=1000).get("data", [])
+        record = next((n for n in found if n.get("number") == e164), None)
+        if record is None:
+            result["error"] = "number not found in this project"
+        elif (record.get("call_handler") == "relay_script"
+              and record.get("call_relay_script_url") == url):
+            result.update(ok=True, action="already set")
+        else:
+            client.phone_numbers.set_swml_webhook(record["id"], url)
+            result.update(ok=True, action="set")
+    except Exception as e:
+        result["error"] = f"API call failed ({type(e).__name__})"
+    logger.info("Phone number %s: %s", e164, result["action"] or result["error"])
+    return result
+
+
 def setup_swml_handler():
     name = os.getenv("AGENT_NAME", "dental")
-    status.update(name=name, ok=False, action=None, error=None)
+    status.update(name=name, ok=False, action=None, error=None, number=None)
 
     client = _client()
     if client is None:
@@ -102,6 +147,8 @@ def setup_swml_handler():
         # Type only: the message can echo the request, URL and password included.
         status["error"] = f"API call failed ({type(e).__name__})"
         logger.error("SWML handler '%s': %s", name, status["error"])
+
+    status["number"] = _attach_number(client, url)
     return status
 
 
