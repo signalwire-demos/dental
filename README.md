@@ -975,9 +975,11 @@ All functions in `opendental_client.py`. In mock mode, API functions are replace
 
 ### Phone number
 
-At startup the app finds the External SWML Handler named `AGENT_NAME` in its SignalWire project, creating it if it's missing, and points it at its own `/swml` with the basic-auth user and password. It needs `SIGNALWIRE_PROJECT_ID`, `SIGNALWIRE_TOKEN`, the space and `SWML_BASIC_AUTH_PASSWORD`; without them it skips this. `/api/phone` reports what it did under `swml_handler`.
+At startup the app finds the External SWML Handler named `AGENT_NAME` in its SignalWire project, creating it if it's missing, and points it at its own `/swml` with the basic-auth user and password. It needs `SIGNALWIRE_PROJECT_ID`, `SIGNALWIRE_TOKEN`, the space and `SWML_BASIC_AUTH_PASSWORD`; without them it skips this.
 
-Attach the phone number to that handler once in the SignalWire dashboard. Every later start keeps the handler's URL and password current, so the number keeps working. On Dokku, `AGENT_NAME` is the app name, so a PR preview (`dental-pr-N`) gets its own handler and never touches production's.
+In production (`APP_ENV=production`) it also points `SIGNALWIRE_PHONE_NUMBER`'s inbound calls at the same URL, writing only when the number isn't already set to it, so there is no dashboard step. The number must be in the same project as the credentials. On Dokku, `AGENT_NAME` is the app name, so a PR preview (`dental-pr-N`) gets its own handler and never touches the number.
+
+`/api/phone` reports what it did under `swml_handler` (and `swml_handler.number`), never the URL, which carries the password.
 
 ---
 
