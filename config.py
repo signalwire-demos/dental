@@ -32,8 +32,13 @@ AI_TEMPERATURE = float(os.getenv("AI_TEMPERATURE", "0.5"))
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "3000"))
 
-# Mock mode
-MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() in ("true", "1", "yes")
+# Mock mode: the built-in SQLite data instead of the OpenDental API. When
+# MOCK_MODE isn't set, it's on whenever the OpenDental keys are missing,
+# since the real API can't be reached without them. (On Dokku, app.json's
+# default doesn't survive the deploy workflow resetting the config.)
+_mock = os.getenv("MOCK_MODE", "").strip().lower()
+MOCK_MODE = (_mock in ("true", "1", "yes")) if _mock else not (
+    OPENDENTAL_DEVELOPER_KEY and OPENDENTAL_CUSTOMER_KEY)
 
 # Outbound Confirmation Agent
 OUTBOUND_ENABLED = os.getenv("OUTBOUND_ENABLED", "false").lower() in ("true", "1", "yes")

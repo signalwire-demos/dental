@@ -35,8 +35,8 @@
       "value": "our dental office"
     },
     "MOCK_MODE": {
-      "description": "true uses the built-in mock OpenDental database; false calls the real OpenDental API (the Procfile defaults it to true)",
-      "value": "true"
+      "description": "true uses the built-in mock OpenDental database, false the real OpenDental API. When unset, mock mode is on unless both OpenDental keys are set",
+      "required": false
     },
     "OPENDENTAL_DEVELOPER_KEY": {
       "description": "OpenDental developer key (only with MOCK_MODE=false)",

@@ -945,7 +945,7 @@ All functions in `opendental_client.py`. In mock mode, API functions are replace
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `MOCK_MODE` | No | `false` | Use local SQLite instead of real OpenDental API |
+| `MOCK_MODE` | No | on when the OpenDental keys are missing | Use local SQLite instead of real OpenDental API |
 | `OPENDENTAL_BASE_URL` | No | `https://api.opendental.com/api/v1` | OpenDental API base URL |
 | `OPENDENTAL_DEVELOPER_KEY` | Yes* | -- | OpenDental developer API key |
 | `OPENDENTAL_CUSTOMER_KEY` | Yes* | -- | OpenDental customer API key |
