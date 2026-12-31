@@ -191,7 +191,7 @@ class OutboundConfirmAgent(AgentBase):
         present_resched_options = ctx.add_step("present_resched_options")
         present_resched_options.add_section("Task", "Present new time slots")
         present_resched_options.add_bullets("Process", [
-            "Read the available slots",
+            "Read the options from the search_available_slots result just above (Option 1, Option 2, ...)",
             "When the patient picks one, call reschedule_outbound with that option_number",
             "If none work, offer to try a different date (go back to handle_reschedule), or tell them they can call the office to find a time",
         ])
@@ -250,7 +250,7 @@ class OutboundConfirmAgent(AgentBase):
         present_recall_options = ctx.add_step("present_recall_options")
         present_recall_options.add_section("Task", "Present recall appointment options")
         present_recall_options.add_bullets("Process", [
-            "Read the available slots",
+            "Read the options from the search_available_slots result just above (Option 1, Option 2, ...)",
             "When the patient picks one, call book_recall with that option_number",
             "If none work, say 'No problem, give us a call when you're ready to schedule.'",
         ])

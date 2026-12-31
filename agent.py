@@ -168,8 +168,12 @@ class DentalAgent(AgentBase):
                     "wait for their answer before submitting it."
                 )
             ) \
-            .add_gather_question("first_name", "What is your first name?") \
-            .add_gather_question("last_name", "And your last name?") \
+            .add_gather_question(
+                "full_name",
+                "What's your first and last name?",
+                confirm=True,
+                prompt="Read the name back and get a yes before submitting it."
+            ) \
             .add_gather_question(
                 "date_of_birth",
                 "What is your date of birth?",
@@ -178,9 +182,9 @@ class DentalAgent(AgentBase):
             ) \
             .add_gather_question(
                 "phone_number",
-                "What's the best phone number to reach you at?",
-                confirm=True,
-                prompt="Submit as digits only, 10-digit US number"
+                "Is the number you're calling from the best one to reach you?",
+                prompt=("If yes, submit 'caller'. If they give a different number, read it "
+                        "back, get a yes, and submit it as 10 digits.")
             ) \
             .add_gather_question(
                 "email",
@@ -218,7 +222,7 @@ class DentalAgent(AgentBase):
             "Ask: 'How can I help you today?'",
             "Listen for: booking a new appointment, confirming an existing one, rescheduling, cancelling, or insurance questions",
             "Once you understand their intent, call route_intent with the appropriate action",
-            "If they mention a specific date or reason for visit right away, note it — you'll collect details in the next step",
+            "If they already said why they need an appointment (a cleaning, a toothache, a crown), pass it as reason so they aren't asked again",
         ])
         identify_intent.set_step_criteria("Caller's intent identified via route_intent")
         identify_intent.set_functions(["route_intent"])
@@ -226,13 +230,13 @@ class DentalAgent(AgentBase):
 
         # ── Booking Flow ─────────────────────────────────────────────
 
-        # collect_appt_prefs (gather) — next_step → search_slots
+        # collect_appt_prefs (gather) → search_slots
         ctx.add_step("collect_appt_prefs") \
             .set_text("Collect appointment preferences.") \
             .set_functions("none") \
             .set_gather_info(
                 output_key="appt_prefs_answers",
-                completion_action="next_step",
+                completion_action="search_slots",
                 prompt=("You are finding a good time for the caller's appointment. "
                         "Ask only the current question; don't repeat an introduction.")
             ) \
@@ -259,7 +263,36 @@ class DentalAgent(AgentBase):
             ) \
             .set_valid_steps(["search_slots"])
 
-        # search_slots — MUST be right after collect_appt_prefs (next_step target)
+        # collect_appt_prefs_known: the same without the reason question, for a caller
+        # who already said why they're calling (route_intent's reason)
+        ctx.add_step("collect_appt_prefs_known") \
+            .set_text("Collect appointment preferences.") \
+            .set_functions("none") \
+            .set_gather_info(
+                output_key="appt_prefs_answers",
+                completion_action="search_slots",
+                prompt=("You are finding a good time for the caller's appointment. "
+                        "Ask only the current question; don't repeat an introduction.")
+            ) \
+            .add_gather_question(
+                "preferred_date",
+                "What date works best for you?",
+                confirm=True,
+                prompt="Accept natural language but submit in YYYY-MM-DD format. Must be a future date."
+            ) \
+            .add_gather_question(
+                "time_preference",
+                "Do you prefer morning or afternoon?",
+                prompt="Submit exactly: morning, afternoon, or no_preference"
+            ) \
+            .add_gather_question(
+                "provider_preference",
+                "Do you have a preferred dentist or hygienist?",
+                prompt="Submit the provider name if given, or 'no_preference' if they don't have one."
+            ) \
+            .set_valid_steps(["search_slots"])
+
+        # search_slots — both preference gathers complete here
         search_slots = ctx.add_step("search_slots")
         search_slots.add_section("Task", "Search for available appointment slots")
         search_slots.add_bullets("Process", [
@@ -273,7 +306,7 @@ class DentalAgent(AgentBase):
         present_options = ctx.add_step("present_options")
         present_options.add_section("Task", "Present available time slots and let the caller pick one")
         present_options.add_bullets("Process", [
-            "Read each available slot from booking_state.slot_summaries",
+            "Read the options from the search_available_slots result just above (Option 1, Option 2, ...); you have them, so never say you can't see them",
             "Label them 'Option 1' then 'Option 2' then 'Option 3' and so on",
             "Ask which one works for them or if they'd like to try different dates",
             "When the caller picks one, call select_slot with that option_number",
@@ -323,7 +356,7 @@ class DentalAgent(AgentBase):
         select_appointment = ctx.add_step("select_appointment")
         select_appointment.add_section("Task", "Have the caller select which appointment to act on")
         select_appointment.add_bullets("Process", [
-            "Read the upcoming appointments from booking_state.upcoming_appointments",
+            "Read the appointments from the get_patient_appointments result just above",
             "If there's only one, confirm it directly",
             "If multiple, ask which one they mean",
             "Call select_appointment_tool with the appointment number",
@@ -381,7 +414,7 @@ class DentalAgent(AgentBase):
         present_resched_options = ctx.add_step("present_resched_options")
         present_resched_options.add_section("Task", "Present new time slots for rescheduling")
         present_resched_options.add_bullets("Process", [
-            "Read the available slots",
+            "Read the options from the search_available_slots result just above",
             "When the caller picks one, call reschedule_appointment_tool",
             "If none work, call search_again to try different dates",
         ])
@@ -417,7 +450,7 @@ class DentalAgent(AgentBase):
         read_insurance = ctx.add_step("read_insurance")
         read_insurance.add_section("Task", "Read back the patient's insurance information")
         read_insurance.add_bullets("Process", [
-            "Read the insurance details from booking_state.insurance_info",
+            "Read the insurance details from the lookup_insurance_tool result just above",
             "Tell the caller: their carrier name, plan/group name, member ID, and relationship",
             "Ask: 'Would you like to update your insurance information?'",
             "If yes, proceed to collect_insurance",
@@ -648,6 +681,10 @@ class DentalAgent(AgentBase):
             # caller first, and the next function waits for them.
             result.back_to_back_functions(step in run_on_entry)
 
+        def prefs_step(state):
+            """The booking questions, without the reason if we already have it."""
+            return "collect_appt_prefs_known" if state.get("reason") else "collect_appt_prefs"
+
         def _sync_summary(result, state):
             result.update_global_data({"booking_state": build_ai_summary(state)})
             return result
@@ -671,6 +708,10 @@ class DentalAgent(AgentBase):
                         "description": "The caller's intent",
                         "enum": ["book", "confirm", "reschedule", "cancel", "insurance"],
                     },
+                    "reason": {
+                        "type": "string",
+                        "description": "For book: the reason for the visit if the caller already said it (e.g. 'cleaning', 'toothache'); omit otherwise",
+                    },
                 },
                 "required": ["intent"],
             },
@@ -678,8 +719,8 @@ class DentalAgent(AgentBase):
             # something else must not start a cancellation or a booking.
             gates=[gate(
                 "caller_asked_for_intent",
-                "In `conversation`, has the caller asked to do what `intent` in `proposed_function` names (book a new appointment, confirm, reschedule or cancel an existing one, or deal with their insurance), and not changed their mind since?",
-                true_means="The caller asked for this.",
+                "In `conversation`, has the caller asked for, or said they need, what `intent` in `proposed_function` names (book a new appointment, confirm, reschedule or cancel an existing one, or deal with their insurance), and not changed their mind since? Saying they need a visit, such as 'I need a cleaning', is asking to book.",
+                true_means="The caller asked for this, or said they need it.",
                 false_means="The caller asked for something else, only asked a question, or hasn't said what they need.",
                 refused="route_intent was not run: the caller hasn't asked for that. Ask what they'd like to do.",
             )],
@@ -689,11 +730,16 @@ class DentalAgent(AgentBase):
             call_id = _call_id(raw_data)
             state = load_call_state(call_id)
             state["intent"] = intent
+            reason = (args.get("reason") or "").strip()
+            if intent == "book" and reason:
+                # Kept so the caller isn't asked for it again
+                state["reason"] = reason
             save_call_state(call_id, state)
 
             if intent == "book":
-                result = SwaigFunctionResult("Let's book an appointment.")
-                _change_step(result, "collect_appt_prefs")
+                result = SwaigFunctionResult(
+                    f"Let's book an appointment for {reason}." if reason else "Let's book an appointment.")
+                _change_step(result, prefs_step(state))
             elif intent == "insurance":
                 result = SwaigFunctionResult("Let me check your insurance information.")
                 _sync_summary(result, state)
@@ -723,15 +769,20 @@ class DentalAgent(AgentBase):
             caller_phone = global_data.get("caller_phone", "")
             answers = global_data.get("patient_answers", {})
 
-            first_name = (answers.get("first_name") or "").strip()
-            last_name = (answers.get("last_name") or "").strip()
+            # One question for the whole name: last word is the last name.
+            parts = (answers.get("full_name") or "").split()
+            first_name = " ".join(parts[:-1]) if len(parts) > 1 else ""
+            last_name = parts[-1] if len(parts) > 1 else ""
 
             if not first_name or not last_name:
-                result = SwaigFunctionResult("Missing name. Cannot create patient.")
+                result = SwaigFunctionResult("I need both a first and last name.")
                 _change_step(result, "collect_patient")
                 return result
 
-            phone = answers.get("phone_number", caller_phone)
+            # "caller" (or a yes) means the number they're calling from.
+            phone = (answers.get("phone_number") or "").strip()
+            if not any(c.isdigit() for c in phone):
+                phone = caller_phone
             dob = answers.get("date_of_birth")
             email = answers.get("email")
             if email and email.lower() in ("none", "no", "n/a", "skip"):
@@ -799,7 +850,7 @@ class DentalAgent(AgentBase):
             preferred_date = prefs.get("preferred_date") or prefs.get("new_preferred_date", "")
             time_pref = prefs.get("time_preference", "no_preference")
             provider_pref = prefs.get("provider_preference", "no_preference")
-            reason = prefs.get("reason", "")
+            reason = prefs.get("reason") or state.get("reason", "")
 
             state["appointment_prefs"] = {
                 "reason": reason,
@@ -926,7 +977,7 @@ class DentalAgent(AgentBase):
 
             if not slots:
                 result = SwaigFunctionResult("No slots available. Let me search again.")
-                _change_step(result, "collect_appt_prefs")
+                _change_step(result, prefs_step(state))
                 return result
 
             idx = option_number - 1
@@ -1380,7 +1431,7 @@ class DentalAgent(AgentBase):
             if intent == "reschedule":
                 _change_step(result, "collect_new_prefs")
             else:
-                _change_step(result, "collect_appt_prefs")
+                _change_step(result, prefs_step(state))
             return result
 
         # 14. RESTART
