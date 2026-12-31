@@ -1909,6 +1909,48 @@ def create_server():
         return {
             "phone": config.SIGNALWIRE_PHONE_NUMBER,
             "display": config.DISPLAY_PHONE_NUMBER or config.SIGNALWIRE_PHONE_NUMBER,
+            "practice": config.PRACTICE_NAME,
+            "mock_mode": config.MOCK_MODE,
+        }
+
+    def upcoming_appointments(days):
+        """Scheduled appointments from today through `days` ahead, as the
+        dashboard shows them."""
+        today = datetime.now().date()
+        rows = od.get_appointments_date_range(
+            today.strftime("%Y-%m-%d"),
+            (today + timedelta(days=days)).strftime("%Y-%m-%d"),
+        ) or []
+        out = []
+        for a in rows if isinstance(rows, list) else []:
+            name = f"{a.get('FName', '')} {a.get('LName', '')}".strip()
+            out.append({
+                "apt_num": a.get("AptNum"),
+                "datetime": a.get("AptDateTime", ""),
+                "patient": name or f"Patient #{a.get('PatNum')}",
+                "phone": a.get("WirelessPhone") or a.get("HmPhone") or "",
+                "provider": agent._providers_cache.get(a.get("ProvNum"), ""),
+                "note": a.get("Note") or "",
+                "confirmed": a.get("Confirmed") or "",
+            })
+        return out
+
+    @server.app.get("/api/appointments")
+    def api_appointments():
+        return {"appointments": masked(upcoming_appointments(14))}
+
+    @server.app.get("/api/stats")
+    def api_stats():
+        today = datetime.now().strftime("%Y-%m-%d")
+        appts = upcoming_appointments(14)
+        end = (datetime.now().date() + timedelta(days=config.RECALL_WINDOW_DAYS)).strftime("%Y-%m-%d")
+        recalls = od.get_recall_list(today, end) or []
+        return {
+            "appointments_today": sum(1 for a in appts if str(a["datetime"]).startswith(today)),
+            "appointments_upcoming": len(appts),
+            "calls_today": sum(1 for c in get_all_call_logs() if str(c.get("created_at", "")).startswith(today)),
+            "recalls_due": len(recalls) if isinstance(recalls, list) else 0,
+            "outbound_results": len(confirmation_runner.get_status().get("results") or []),
         }
 
     @server.app.get("/api/calls")

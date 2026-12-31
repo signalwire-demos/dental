@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dental Receptionist - AI Voice Agent Dashboard</title>
+    <meta property="og:title" content="Dental Receptionist - AI Voice Agent">
+    <meta property="og:description" content="AI dental office receptionist. Call in to book, confirm, reschedule or cancel an appointment, or update your insurance.">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0f1117; color: #e0e0e0; min-height: 100vh; }
+
+        header {
+            background: linear-gradient(135deg, #1a1d2e 0%, #252940 100%);
+            border-bottom: 3px solid #1abc9c;
+            padding: 16px 30px;
+            display: flex; align-items: center; gap: 20px;
+        }
+        .logo { font-size: 1.5rem; font-weight: 700; color: #1abc9c; }
+        .logo small { font-size: 0.7rem; color: #8a8fa8; font-weight: 400; display: block; }
+        .header-spacer { flex: 1; }
+        .agent-name { color: #8a8fa8; font-size: 0.9rem; }
+        .phone-link {
+            background: rgba(26, 188, 156, 0.12); border: 1px solid #1abc9c; color: #1abc9c;
+            padding: 10px 22px; border-radius: 8px; text-decoration: none;
+            font-weight: 600; font-size: 1.1rem; white-space: nowrap; transition: all 0.2s;
+        }
+        .phone-link:hover { background: #1abc9c; color: #0f1117; }
+
+        .github-link {
+            color: #8a8fa8;
+            text-decoration: none;
+            font-size: 0.85rem;
+            white-space: nowrap;
+            transition: color 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .github-link:hover { color: #e0e0e0; }
+
+        .github-link svg {
+            width: 20px;
+            height: 20px;
+            fill: currentColor;
+        }
+
+        .container { max-width: 1300px; margin: 0 auto; padding: 24px; }
+
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 24px; }
+        .stat-card { background: #1a1d2e; border-radius: 12px; padding: 20px; border: 1px solid #2a2e42; }
+        .stat-card .label { font-size: 0.8rem; color: #8a8fa8; text-transform: uppercase; letter-spacing: 0.05em; }
+        .stat-card .value { font-size: 1.8rem; font-weight: 700; margin-top: 4px; color: #1abc9c; }
+
+        .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 2px solid #1a1d2e; }
+        .tab {
+            background: transparent; color: #8a8fa8; border: none; padding: 10px 20px;
+            font-size: 0.9rem; cursor: pointer; border-bottom: 2px solid transparent;
+            margin-bottom: -2px; transition: all 0.2s;
+        }
+        .tab:hover { color: #e0e0e0; }
+        .tab.active { color: #1abc9c; border-bottom-color: #1abc9c; font-weight: 600; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+        .toolbar h2 { font-size: 1.2rem; color: #ccc; }
+        .filters { display: flex; gap: 8px; flex-wrap: wrap; }
+        .filter-btn {
+            background: #1a1d2e; color: #8a8fa8; border: 1px solid #2a2e42;
+            padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; transition: all 0.2s;
+        }
+        .filter-btn:hover { border-color: #1abc9c; color: #1abc9c; }
+        .filter-btn.active { background: #1abc9c; color: #0f1117; border-color: #1abc9c; font-weight: 600; }
+
+        .btn { background: #1abc9c; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-size: 0.85rem; cursor: pointer; font-weight: 600; transition: all 0.2s; }
+        .btn:hover { background: #16a085; }
+        .btn-sm { padding: 4px 10px; font-size: 0.75rem; }
+        .btn-danger { background: #e74c3c; }
+        .btn-danger:hover { background: #c0392b; }
+
+        .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid #2a2e42; }
+        table { width: 100%; border-collapse: collapse; background: #1a1d2e; }
+        thead th { background: #252940; padding: 12px 16px; text-align: left; font-size: 0.8rem; color: #8a8fa8; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #2a2e42; }
+        tbody tr { border-bottom: 1px solid #1e2235; transition: background 0.15s; }
+        tbody tr:hover { background: #20243a; }
+        tbody tr:last-child { border-bottom: none; }
+        tbody td { padding: 12px 16px; font-size: 0.85rem; vertical-align: top; }
+
+        .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
+        .badge.new { background: rgba(52, 152, 219, 0.15); color: #3498db; }
+        .badge.qualified { background: rgba(76, 175, 80, 0.15); color: #4caf50; }
+        .badge.contacted { background: rgba(255, 193, 7, 0.15); color: #ffc107; }
+        .badge.converted { background: rgba(26, 188, 156, 0.15); color: #1abc9c; }
+        .badge.lost { background: rgba(239, 83, 80, 0.15); color: #ef5350; }
+        .badge.scheduled { background: rgba(52, 152, 219, 0.15); color: #3498db; }
+        .badge.confirmed { background: rgba(76, 175, 80, 0.15); color: #4caf50; }
+        .badge.completed { background: rgba(100, 181, 246, 0.15); color: #64b5f6; }
+        .badge.cancelled { background: rgba(239, 83, 80, 0.15); color: #ef5350; }
+        .badge.active { background: rgba(76, 175, 80, 0.15); color: #4caf50; }
+        .badge.pending { background: rgba(255, 193, 7, 0.15); color: #ffc107; }
+        .badge.sold { background: rgba(100, 181, 246, 0.15); color: #64b5f6; }
+        .badge.withdrawn { background: rgba(239, 83, 80, 0.15); color: #ef5350; }
+
+        .score { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 0.75rem; font-weight: 700; }
+        .score.high { background: rgba(76, 175, 80, 0.15); color: #4caf50; }
+        .score.mid { background: rgba(255, 193, 7, 0.15); color: #ffc107; }
+        .score.low { background: rgba(239, 83, 80, 0.15); color: #ef5350; }
+
+        .enriched-icon { color: #9b59b6; font-size: 0.7rem; cursor: help; }
+        .price-col { font-weight: 600; color: #1abc9c; white-space: nowrap; }
+        .time-ago { color: #666; font-size: 0.8rem; }
+        .empty-state { text-align: center; padding: 60px 20px; color: #555; }
+        .empty-state p { font-size: 1.1rem; margin-bottom: 8px; }
+
+        /* Modal */
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 1000; justify-content: center; align-items: center; }
+        .modal-overlay.active { display: flex; }
+        .modal { background: #1a1d2e; border-radius: 12px; padding: 30px; width: 90%; max-width: 600px; max-height: 90vh; overflow-y: auto; border: 1px solid #2a2e42; }
+        .modal h3 { margin-bottom: 20px; color: #1abc9c; }
+        .form-group { margin-bottom: 14px; }
+        .form-group label { display: block; font-size: 0.8rem; color: #8a8fa8; margin-bottom: 4px; text-transform: uppercase; }
+        .form-group input, .form-group select, .form-group textarea {
+            width: 100%; background: #252940; border: 1px solid #2a2e42; color: #e0e0e0;
+            padding: 8px 12px; border-radius: 6px; font-size: 0.9rem;
+        }
+        .form-group textarea { min-height: 80px; resize: vertical; }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            header { padding: 12px 16px; gap: 12px; }
+            .phone-link { font-size: 0.85rem; padding: 6px 12px; }
+            .stats { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+            table { font-size: 0.8rem; min-width: 700px; }
+            .form-row { grid-template-columns: 1fr; }
+        }
+    
+        .badge.none { background: rgba(138, 143, 168, 0.15); color: #8a8fa8; }
+        .badge.mock_logged { background: rgba(155, 89, 182, 0.15); color: #9b59b6; }
+        .badge.initiated { background: rgba(52, 152, 219, 0.15); color: #3498db; }
+        .badge.error { background: rgba(239, 83, 80, 0.15); color: #ef5350; }
+        .note { color: #8a8fa8; font-size: 0.85rem; margin-bottom: 16px; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="logo">Dental Receptionist<small>AI Voice Agent</small></div>
+        <div class="header-spacer"></div>
+        <span class="agent-name" id="practice-name"></span>
+        <a href="#" class="phone-link" id="phone-link" style="display:none"></a>
+        <a href="https://github.com/signalwire-demos/dental" target="_blank" rel="noopener" class="github-link">
+            <svg viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            GitHub
+        </a>
+    </header>
+
+    <div class="container">
+        <div class="stats">
+            <div class="stat-card"><span class="label">Appointments Today</span><div class="value" id="stat-today">0</div></div>
+            <div class="stat-card"><span class="label">Next 14 Days</span><div class="value" id="stat-upcoming">0</div></div>
+            <div class="stat-card"><span class="label">Calls Today</span><div class="value" id="stat-calls">0</div></div>
+            <div class="stat-card"><span class="label">Recalls Due</span><div class="value" id="stat-recalls">0</div></div>
+            <div class="stat-card"><span class="label">Outbound Calls</span><div class="value" id="stat-outbound">0</div></div>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" data-tab="appointments">Appointments</button>
+            <button class="tab" data-tab="calls">Call Log</button>
+            <button class="tab" data-tab="outbound">Outbound</button>
+            <button class="tab" data-tab="recalls">Recalls</button>
+        </div>
+
+        <!-- APPOINTMENTS TAB -->
+        <div class="tab-content active" id="tab-appointments">
+            <div class="toolbar">
+                <h2>Upcoming Appointments</h2>
+                <div class="filters" id="appt-filters">
+                    <button class="filter-btn active" data-filter="all">All</button>
+                    <button class="filter-btn" data-filter="today">Today</button>
+                    <button class="filter-btn" data-filter="unconfirmed">Unconfirmed</button>
+                    <button class="filter-btn" data-filter="confirmed">Confirmed</button>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table><thead><tr>
+                    <th>Date</th><th>Time</th><th>Patient</th><th>Phone</th><th>Provider</th><th>Reason</th><th>Status</th>
+                </tr></thead><tbody id="appts-body"></tbody></table>
+            </div>
+        </div>
+
+        <!-- CALL LOG TAB -->
+        <div class="tab-content" id="tab-calls">
+            <div class="toolbar"><h2>Call Log</h2></div>
+            <div class="table-wrap">
+                <table><thead><tr>
+                    <th>Time</th><th>Patient</th><th>Phone</th><th>Intent</th><th>Summary</th>
+                </tr></thead><tbody id="calls-body"></tbody></table>
+            </div>
+        </div>
+
+        <!-- OUTBOUND TAB -->
+        <div class="tab-content" id="tab-outbound">
+            <div class="toolbar">
+                <h2>Outbound Confirmations &amp; Recalls</h2>
+                <button class="btn" id="run-btn" onclick="runConfirmations()">Run confirmation calls</button>
+            </div>
+            <p class="note" id="outbound-note"></p>
+            <div class="table-wrap">
+                <table><thead><tr>
+                    <th>Time</th><th>Patient</th><th>Phone</th><th>Type</th><th>Status</th>
+                </tr></thead><tbody id="outbound-body"></tbody></table>
+            </div>
+        </div>
+
+        <!-- RECALLS TAB -->
+        <div class="tab-content" id="tab-recalls">
+            <div class="toolbar"><h2>Patients Due for Recall</h2></div>
+            <div class="table-wrap">
+                <table><thead><tr>
+                    <th>Due</th><th>Patient</th><th>Phone</th><th>Type</th>
+                </tr></thead><tbody id="recalls-body"></tbody></table>
+            </div>
+        </div>
+    </div>
+
+<script>
+let appointments = [], calls = [], outbound = {}, recalls = [];
+let apptFilter = 'all';
+
+document.querySelectorAll('.tab').forEach(t => {
+    t.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        document.getElementById('tab-' + t.dataset.tab).classList.add('active');
+    });
+});
+
+document.getElementById('appt-filters').addEventListener('click', e => {
+    if (!e.target.classList.contains('filter-btn')) return;
+    document.querySelectorAll('#appt-filters .filter-btn').forEach(b => b.classList.remove('active'));
+    e.target.classList.add('active');
+    apptFilter = e.target.dataset.filter;
+    renderAppointments();
+});
+
+// ── Helpers ──────────────────────────────────────────────────────
+function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+// OpenDental times are the office's local time ("2027-01-11 08:00:00"), shown as written.
+function datePart(dt) { return (dt || '').split(/[ T]/)[0]; }
+function fmtDate(dt) {
+    const d = datePart(dt); if (!d) return '-';
+    const [y, m, day] = d.split('-').map(Number);
+    return new Date(y, m - 1, day).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function fmtTime(dt) {
+    const t = (dt || '').split(/[ T]/)[1]; if (!t) return '-';
+    const [h, m] = t.split(':').map(Number);
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+function todayStr() { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; }
+// The call log and outbound results are stamped in UTC.
+function timeAgo(d) {
+    if (!d) return '';
+    const ts = new Date(d.replace(' ', 'T') + (/[Z+]/.test(d) || d.length > 19 ? '' : 'Z')).getTime();
+    if (isNaN(ts)) return '';
+    const m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + 'm ago';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + 'h ago';
+    return Math.floor(h / 24) + 'd ago';
+}
+function confirmedBadge(c) {
+    const ok = (c || '').toLowerCase() === 'confirmed';
+    return `<span class="badge ${ok ? 'confirmed' : 'none'}">${ok ? 'confirmed' : 'unconfirmed'}</span>`;
+}
+function emptyRow(cols, text) { return `<tr><td colspan="${cols}" class="empty-state"><p>${text}</p></td></tr>`; }
+
+// ── Render ───────────────────────────────────────────────────────
+function renderAppointments() {
+    let list = appointments;
+    if (apptFilter === 'today') list = list.filter(a => datePart(a.datetime) === todayStr());
+    else if (apptFilter === 'confirmed') list = list.filter(a => (a.confirmed || '').toLowerCase() === 'confirmed');
+    else if (apptFilter === 'unconfirmed') list = list.filter(a => (a.confirmed || '').toLowerCase() !== 'confirmed');
+    document.getElementById('appts-body').innerHTML = list.length ? list.map(a => `<tr>
+        <td>${fmtDate(a.datetime)}</td>
+        <td>${fmtTime(a.datetime)}</td>
+        <td>${esc(a.patient)}</td>
+        <td>${esc(a.phone || '-')}</td>
+        <td>${esc(a.provider || '-')}</td>
+        <td>${esc(a.note || '-')}</td>
+        <td>${confirmedBadge(a.confirmed)}</td>
+    </tr>`).join('') : emptyRow(7, 'No appointments');
+}
+
+function renderCalls() {
+    document.getElementById('calls-body').innerHTML = calls.length ? calls.map(c => `<tr>
+        <td class="time-ago">${timeAgo(c.created_at)}</td>
+        <td>${esc(c.patient_name || '-')}</td>
+        <td>${esc(c.phone || '-')}</td>
+        <td>${esc(c.intent || '-')}</td>
+        <td>${esc(c.summary || '-')}</td>
+    </tr>`).join('') : emptyRow(5, 'No calls recorded yet');
+}
+
+function renderOutbound(mock) {
+    const results = outbound.results || [];
+    const lastRun = outbound.last_run ? ' Last run ' + timeAgo(outbound.last_run) + '.' : '';
+    document.getElementById('outbound-note').textContent = (mock
+        ? 'Mock mode: a run lists who would be called, and no calls are placed.'
+        : 'A run calls patients with appointments in the next few days, and patients due for a recall.')
+        + lastRun + ' Running needs the agent\'s sign-in.';
+    document.getElementById('run-btn').disabled = !!outbound.is_running;
+    document.getElementById('run-btn').textContent = outbound.is_running ? 'Running…' : 'Run confirmation calls';
+    document.getElementById('outbound-body').innerHTML = results.length ? results.map(r => `<tr>
+        <td class="time-ago">${timeAgo(r.timestamp)}</td>
+        <td>${esc(r.name || '-')}</td>
+        <td>${esc(r.phone || '-')}</td>
+        <td>${esc(r.type || '-')}</td>
+        <td><span class="badge ${esc(r.status)}">${esc((r.status || '').replace('_', ' '))}</span></td>
+    </tr>`).join('') : emptyRow(5, 'No outbound calls yet');
+}
+
+function renderRecalls() {
+    document.getElementById('recalls-body').innerHTML = recalls.length ? recalls.map(r => `<tr>
+        <td>${fmtDate(r.DateDue)}</td>
+        <td>${esc(`${r.FName || ''} ${r.LName || ''}`.trim() || 'Patient #' + r.PatNum)}</td>
+        <td>${esc(r.WirelessPhone || r.HmPhone || '-')}</td>
+        <td>${esc(r.RecallType || '-')}</td>
+    </tr>`).join('') : emptyRow(4, 'No recalls due');
+}
+
+// ── Data ─────────────────────────────────────────────────────────
+let mockMode = false;
+async function fetchAll() {
+    try {
+        const [statsR, apptsR, callsR, outR, recR] = await Promise.all([
+            fetch('/api/stats'), fetch('/api/appointments'), fetch('/api/calls'),
+            fetch('/api/confirmations'), fetch('/api/recalls'),
+        ]);
+        const stats = await statsR.json();
+        document.getElementById('stat-today').textContent = stats.appointments_today;
+        document.getElementById('stat-upcoming').textContent = stats.appointments_upcoming;
+        document.getElementById('stat-calls').textContent = stats.calls_today;
+        document.getElementById('stat-recalls').textContent = stats.recalls_due;
+        document.getElementById('stat-outbound').textContent = stats.outbound_results;
+        appointments = (await apptsR.json()).appointments || [];
+        calls = (await callsR.json()).calls || [];
+        outbound = await outR.json();
+        recalls = (await recR.json()).recalls || [];
+        renderAppointments(); renderCalls(); renderOutbound(mockMode); renderRecalls();
+    } catch (e) { console.error('Dashboard refresh failed', e); }
+}
+
+async function loadHeader() {
+    try {
+        const info = await (await fetch('/api/phone')).json();
+        mockMode = !!info.mock_mode;
+        if (info.practice) document.getElementById('practice-name').textContent = info.practice;
+        if (info.phone) {
+            const el = document.getElementById('phone-link');
+            el.href = 'tel:' + info.phone;
+            el.textContent = info.display || info.phone;
+            el.style.display = '';
+        }
+    } catch (e) {}
+}
+
+// Starting calls needs the agent's user and password; the browser asks for them.
+async function runConfirmations() {
+    try {
+        const res = await fetch('/api/confirmations/run', { method: 'POST' });
+        if (res.status === 401) { alert('Sign-in required to run confirmation calls.'); return; }
+        const body = await res.json();
+        if (body.status === 'already_running') alert('A run is already in progress.');
+        setTimeout(fetchAll, 1500);
+    } catch (e) { alert('Could not start the run: ' + e.message); }
+}
+
+loadHeader().then(fetchAll);
+setInterval(fetchAll, 15000);
+</script>
+</body>
+</html>

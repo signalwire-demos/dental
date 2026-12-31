@@ -976,12 +976,16 @@ All functions in `opendental_client.py`. In mock mode, API functions are replace
 
 ## Dashboard API
 
+The dashboard at `/` (`web/index.html`) shows upcoming appointments, the call log, outbound confirmation results and recalls, using these endpoints. The page and the API are public, so every phone number leaves as `555-123-` plus its last four digits and every email as `b***@example.com`.
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/phone` | GET | Get the inbound phone number |
+| `/api/phone` | GET | The inbound phone number, practice name and whether mock mode is on |
+| `/api/stats` | GET | Counts for the dashboard: appointments today and in the next 14 days, calls today, recalls due, outbound results |
+| `/api/appointments` | GET | Scheduled appointments for the next 14 days |
 | `/api/calls` | GET | List all call logs |
 | `/api/confirmations` | GET | Get confirmation queue status, last run, results |
-| `/api/confirmations/run` | POST | Manually trigger a confirmation run |
+| `/api/confirmations/run` | POST | Start a confirmation run. Needs the SWML basic-auth user and password, since outside mock mode it calls real patients |
 | `/api/recalls` | GET | List patients due for recall |
 
 ---
