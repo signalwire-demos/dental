@@ -951,12 +951,13 @@ All functions in `opendental_client.py`. In mock mode, API functions are replace
 | `OPENDENTAL_CUSTOMER_KEY` | Yes* | -- | OpenDental customer API key |
 | `SIGNALWIRE_PROJECT_ID` | Yes | -- | SignalWire project ID |
 | `SIGNALWIRE_TOKEN` | Yes | -- | SignalWire API token |
-| `SIGNALWIRE_SPACE` | Yes | -- | SignalWire space (e.g., `yourspace.signalwire.com`) |
+| `SIGNALWIRE_SPACE` | Yes | -- | SignalWire space (e.g., `yourspace.signalwire.com`); `SIGNALWIRE_SPACE_NAME` (`yourspace`) also works |
 | `SIGNALWIRE_PHONE_NUMBER` | Yes | -- | Inbound phone number |
 | `DISPLAY_PHONE_NUMBER` | No | -- | Display-formatted phone number |
-| `SWML_BASIC_AUTH_USER` | No | -- | Basic auth user for SWML webhook |
+| `SWML_BASIC_AUTH_USER` | No | `signalwire` | Basic auth user for SWML webhook |
 | `SWML_BASIC_AUTH_PASSWORD` | No | -- | Basic auth password for SWML webhook |
-| `SWML_PROXY_URL_BASE` | No | -- | Proxy/tunnel URL (e.g., ngrok) |
+| `SWML_PROXY_URL_BASE` | No | `APP_URL` | Proxy/tunnel URL (e.g., ngrok) |
+| `AGENT_NAME` | No | `dental` | Name of the External SWML Handler the app keeps pointed at its `/swml` |
 | `PRACTICE_NAME` | No | `our dental office` | Practice name used in greetings |
 | `AI_MODEL` | No | `gpt-oss-120b` | AI model for conversation |
 | `AI_TOP_P` | No | `0.5` | Top-p sampling parameter |
@@ -971,6 +972,12 @@ All functions in `opendental_client.py`. In mock mode, API functions are replace
 | `OUTBOUND_CALLER_ID` | No | -- | Caller ID for outbound (defaults to `SIGNALWIRE_PHONE_NUMBER`) |
 
 *Not required when `MOCK_MODE=true`
+
+### Phone number
+
+At startup the app finds the External SWML Handler named `AGENT_NAME` in its SignalWire project, creating it if it's missing, and points it at its own `/swml` with the basic-auth user and password. It needs `SIGNALWIRE_PROJECT_ID`, `SIGNALWIRE_TOKEN`, the space and `SWML_BASIC_AUTH_PASSWORD`; without them it skips this. `/api/phone` reports what it did under `swml_handler`.
+
+Attach the phone number to that handler once in the SignalWire dashboard. Every later start keeps the handler's URL and password current, so the number keeps working. On Dokku, `AGENT_NAME` is the app name, so a PR preview (`dental-pr-N`) gets its own handler and never touches production's.
 
 ---
 
