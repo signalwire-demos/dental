@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Dental Voice AI Agent — Appointment booking powered by SignalWire + OpenDental."""
 
+import base64
 import os
+import re
 import sys
 import json
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
+from fastapi import Request
+from fastapi.responses import JSONResponse
 from signalwire import AgentBase, AgentServer
 from signalwire.core.function_result import SwaigFunctionResult
 from signalwire.core.semantic_gate import SemanticGate
@@ -1759,10 +1763,56 @@ def print_startup_url():
     logger.info(f"SWML endpoint: {url}")
 
 
+def mask_phone(phone):
+    """555-123- plus the last four digits."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    return f"555-123-{digits[-4:]}" if len(digits) >= 4 else phone
+
+
+def mask_email(email):
+    """First letter and domain: b***@gmail.com."""
+    local, at, domain = str(email or "").partition("@")
+    return f"{local[:1]}***@{domain}" if at and local else email
+
+
+def masked(value):
+    """Copy of an API payload with every phone and email field masked.
+
+    The API is public, so callers' and patients' numbers and emails leave
+    masked; the stored data is unchanged.
+    """
+    if isinstance(value, list):
+        return [masked(v) for v in value]
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key = str(k).lower()
+            if "phone" in key and isinstance(v, (str, int)):
+                out[k] = mask_phone(v)
+            elif "email" in key and isinstance(v, str):
+                out[k] = mask_email(v)
+            else:
+                out[k] = masked(v)
+        return out
+    return value
+
+
 def create_server():
     """Create and configure the AgentServer."""
     server = AgentServer(host=config.HOST, port=config.PORT)
-    server.register(DentalAgent(), "/swml")
+    agent = DentalAgent()
+    server.register(agent, "/swml")
+
+    def authorized(request):
+        """The same user and password SignalWire uses to fetch /swml."""
+        scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "basic":
+            return False
+        try:
+            user, _, password = base64.b64decode(encoded).decode().partition(":")
+        except (ValueError, UnicodeDecodeError):
+            return False
+        return agent.validate_basic_auth(user, password)
 
     # Register outbound agent
     from outbound_agent import OutboundConfirmAgent
@@ -1780,16 +1830,23 @@ def create_server():
 
     @server.app.get("/api/calls")
     def api_calls():
-        return {"calls": get_all_call_logs()}
+        return {"calls": masked(get_all_call_logs())}
 
     @server.app.get("/api/confirmations")
     def api_confirmations():
         """List today's confirmation queue with status."""
-        return confirmation_runner.get_status()
+        return masked(confirmation_runner.get_status())
 
     @server.app.post("/api/confirmations/run")
-    def api_confirmations_run():
-        """Manually trigger a confirmation run."""
+    def api_confirmations_run(request: Request):
+        """Manually trigger a confirmation run.
+
+        Outside MOCK_MODE this dials real patients, so it needs the SWML
+        user and password.
+        """
+        if not authorized(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401,
+                                headers={"WWW-Authenticate": 'Basic realm="dental"'})
         if confirmation_runner.is_running:
             return {"status": "already_running"}
         import threading
@@ -1805,7 +1862,7 @@ def create_server():
         start = today.strftime("%Y-%m-%d")
         end = (today + td(days=config.RECALL_WINDOW_DAYS)).strftime("%Y-%m-%d")
         recalls = od.get_recall_list(start, end)
-        return {"recalls": recalls or []}
+        return {"recalls": masked(recalls or [])}
 
     # Serve static files (sounds, etc.) from web/ directory
     web_dir = Path(__file__).parent / "web"
